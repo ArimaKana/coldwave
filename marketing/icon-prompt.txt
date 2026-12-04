@@ -1,0 +1,11 @@
+Tool: built-in image_gen
+Use case: stylized-concept
+Asset type: square game application icon, final export 500 x 500 pixels
+Primary request: Create one polished square game icon inspired by the supplied live screenshot of 极寒末世模拟器.
+Input image 1: style and subject reference only, not an edit target. The reference is a live screenshot of this game's blizzard and furnished starter cabin.
+Subject: One small isometric cutaway wooden survival cabin, with two tall back walls and low front walls so its warm interior is visible. Burgundy wood paneling, walnut floor, a small red sofa, a simple bed and a black wood-burning stove with a warm orange glow. Simplify the furniture into a few clear shapes that remain legible at icon size.
+Style/medium: Match the reference's rounded, beveled miniature 3D game models and soft physically based materials, like a carefully lit tiny dollhouse. No photorealism, no painted illustration, no pixel art.
+Scene/backdrop: Cold blue nighttime blizzard, snow piled around the cabin base and along the wall tops, a few diagonal snowflakes. Very subtle distant bare tree silhouettes. Strong warm amber interior versus desaturated icy blue exterior.
+Composition/framing: Perfect square, full bleed. A single large centered cabin fills roughly 78 percent of the canvas, all cabin edges within an 8 percent safe margin. Orthographic three-quarter isometric view. Clear silhouette and simple background. Focus sharply on the warm cabin, with softly blurred distant snow.
+Text: None.
+Constraints: One icon only. No montage, no text, no letters, no logo, no border, no rounded-square frame, no UI, no construction grid, no numbers, no extra houses, no people, no watermark. Opaque background. Preserve the cozy, slightly toy-like style of the actual game. Output a square image suitable for clean downsampling to exactly 500 x 500.

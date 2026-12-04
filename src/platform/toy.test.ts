@@ -1,0 +1,175 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+describe('official Toy SDK follow adapter', () => {
+  beforeEach(() => { vi.resetModules(); vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+  it('uses the documented result and queries fresh status every time', async () => {
+    const query = vi.fn().mockResolvedValueOnce({ status: 'ok', data: { isFollowing: false } }).mockResolvedValueOnce({ status: 'ok', data: { isFollowing: true } })
+    vi.stubGlobal('window', { toy: { getAuthorRelation: query } })
+    const { isFollowingToyAuthor } = await import('./toy')
+    expect(await isFollowingToyAuthor()).toBe(false)
+    expect(await isFollowingToyAuthor()).toBe(true)
+    expect(query).toHaveBeenCalledTimes(2)
+    expect(query).toHaveBeenCalledWith()
+  })
+
+  it.each([
+    [{ status: 'unauthorized', data: { isFollowing: true } }, '登录'],
+    [{ status: 'unsupported' }, 'B 站 App'],
+    [{ status: 'toy_context_unavailable' }, 'Toy 页面'],
+    [{ status: 'unavailable' }, '检测失败'],
+    [{ status: 'denied' }, '允许查询'],
+    [{ status: 'ok' }, '检测失败'],
+    [{ status: 'ok', data: { isFollowing: 'true' } }, '检测失败'],
+  ])('never grants for an unsuccessful or malformed response (%j)', async (response, message) => {
+    vi.stubGlobal('window', { toy: { getAuthorRelation: vi.fn().mockResolvedValue(response) } })
+    const { isFollowingToyAuthor } = await import('./toy')
+    await expect(isFollowingToyAuthor()).rejects.toThrow(message)
+  })
+
+  it('releases a stalled request and ignores its late result', async () => {
+    let resolve!: (value: unknown) => void
+    const query = vi.fn().mockImplementationOnce(() => new Promise(done => { resolve = done })).mockResolvedValue({ status: 'ok', data: { isFollowing: false } })
+    vi.stubGlobal('window', { toy: { getAuthorRelation: query } })
+    const { isFollowingToyAuthor } = await import('./toy')
+    const stalled = expect(isFollowingToyAuthor()).rejects.toThrow('超时')
+    await vi.advanceTimersByTimeAsync(12_000)
+    await stalled
+    resolve({ status: 'ok', data: { isFollowing: true } })
+    expect(await isFollowingToyAuthor()).toBe(false)
+  })
+
+  it('reports platform rate limits without issuing automatic retries', async () => {
+    const query = vi.fn().mockRejectedValue({ type: 'http_error', code: 307044 })
+    vi.stubGlobal('window', { toy: { getAuthorRelation: query } })
+    const { isFollowingToyAuthor } = await import('./toy')
+    await expect(isFollowingToyAuthor()).rejects.toThrow('检测过于频繁')
+    expect(query).toHaveBeenCalledOnce()
+  })
+
+  it('loads only the official script, shares concurrent loads, and retries after load failure', async () => {
+    const scripts: HTMLScriptElement[] = []
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('document', {
+      createElement: () => ({ remove: vi.fn() }),
+      head: { appendChild: (script: HTMLScriptElement) => scripts.push(script) },
+    })
+    const { isFollowingToyAuthor, TOY_SDK_URL } = await import('./toy')
+    const first = expect(isFollowingToyAuthor()).rejects.toThrow('加载失败')
+    const second = expect(isFollowingToyAuthor()).rejects.toThrow('加载失败')
+    expect(scripts).toHaveLength(1)
+    expect(scripts[0]!.src).toBe(TOY_SDK_URL)
+    scripts[0]!.onerror!(new Event('error'))
+    await Promise.all([first, second])
+    const retried = isFollowingToyAuthor()
+    expect(scripts).toHaveLength(2)
+    window.toy = { getAuthorRelation: vi.fn().mockResolvedValue({ status: 'ok', data: { isFollowing: true } }) }
+    scripts[1]!.onload!.call(scripts[1]!, new Event('load'))
+    expect(await retried).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('Toy SDK cloud storage adapter', () => {
+  beforeEach(() => { vi.resetModules(); vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+  it('shares the official script between cloud storage, follow detection, and device detection', async () => {
+    const scripts: HTMLScriptElement[] = []
+    vi.stubGlobal('window', { parent: {}, location: { hostname: 'www.bilibilitoy.com', pathname: '/toy/my-game/index.html' } })
+    vi.stubGlobal('document', {
+      createElement: () => ({ remove: vi.fn() }),
+      head: { appendChild: (script: HTMLScriptElement) => scripts.push(script) },
+    })
+    const { getToyCloudStorage, isFollowingToyAuthor, isPhoneDevice, TOY_SDK_URL } = await import('./toy')
+    const opening = getToyCloudStorage()
+    const checking = isFollowingToyAuthor()
+    const detecting = isPhoneDevice()
+    expect(scripts.map(script => script.src)).toEqual([TOY_SDK_URL])
+    const getCloudStorage = vi.fn().mockResolvedValue({ test: 'value' })
+    const setCloudStorage = vi.fn().mockResolvedValue(undefined)
+    window.toy = { getCloudStorage, setCloudStorage, getAuthorRelation: vi.fn().mockResolvedValue({ status: 'ok', data: { isFollowing: true } }), getContainerState: async () => ({ deviceType: 'phone' }) }
+    scripts[0]!.onload!.call(scripts[0]!, new Event('load'))
+    const cloud = (await opening)!
+    expect(await checking).toBe(true)
+    expect(await detecting).toBe(true)
+    expect(await cloud.getCloudStorage(['test'])).toEqual({ test: 'value' })
+    await cloud.setCloudStorage({ test: 'new value' })
+    expect(getCloudStorage).toHaveBeenCalledWith(['test'])
+    expect(setCloudStorage).toHaveBeenCalledWith({ test: 'new value' })
+  })
+
+  it('leaves a standalone page and the Toy preview in local mode', async () => {
+    const standalone = { location: { hostname: 'localhost', pathname: '/' } }
+    vi.stubGlobal('window', { ...standalone })
+    const { getToyCloudStorage } = await import('./toy')
+    expect(await getToyCloudStorage()).toBeUndefined()
+    vi.stubGlobal('window', {
+      location: { hostname: 'www.bilibilitoy.com', pathname: '/toy/preview/game/index.html' },
+      toy: { getCloudStorage: vi.fn(), setCloudStorage: vi.fn() },
+    })
+    expect(await getToyCloudStorage()).toBeUndefined()
+  })
+
+  it('releases a stalled cloud read', async () => {
+    vi.stubGlobal('window', {
+      toy: { getCloudStorage: () => new Promise(() => {}), setCloudStorage: vi.fn() },
+    })
+    const { getToyCloudStorage } = await import('./toy')
+    const cloud = (await getToyCloudStorage())!
+    const stalled = expect(cloud.getCloudStorage()).rejects.toThrow('超时')
+    await vi.advanceTimersByTimeAsync(12_000)
+    await stalled
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('phone detection at startup', () => {
+  const androidPhone = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/130 Mobile Safari/537.36'
+  const desktop = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130 Safari/537.36'
+  beforeEach(() => vi.stubGlobal('window', { location: { hostname: 'localhost' } }))
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+  it.each([
+    ['phone', desktop, true], ['tablet', androidPhone, false], ['desktop', androidPhone, false],
+  ] as const)('prefers the Toy device type %s over browser signals', async (deviceType, userAgent, expected) => {
+    vi.stubGlobal('navigator', { userAgent })
+    window.toy = { getContainerState: async () => ({ deviceType }) }
+    const { isPhoneDevice } = await import('./toy')
+    expect(await isPhoneDevice()).toBe(expected)
+  })
+
+  it.each([
+    [androidPhone, undefined, true],
+    ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148', undefined, true],
+    ['Mozilla/5.0 (Linux; Android 14)', true, true],
+    ['Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) Mobile/15E148', undefined, false],
+    ['Mozilla/5.0 (Linux; Android 13; SM-X700) Chrome/130 Safari/537.36', false, false],
+    [desktop, false, false],
+  ] as const)('uses browser signals without the SDK (%s)', async (userAgent, mobile, expected) => {
+    vi.stubGlobal('navigator', { userAgent, userAgentData: mobile === undefined ? undefined : { mobile } })
+    const { isPhoneDevice } = await import('./toy')
+    expect(await isPhoneDevice()).toBe(expected)
+  })
+
+  it('recognizes a phone when the Toy host cannot identify it', async () => {
+    vi.stubGlobal('navigator', { userAgent: androidPhone })
+    const { isPhoneDevice } = await import('./toy')
+    window.toy = { getContainerState: async () => ({ deviceType: 'unknown' }) }
+    expect(await isPhoneDevice()).toBe(true)
+    window.toy = { getContainerState: vi.fn().mockRejectedValue({ type: 'unsupported' }) }
+    expect(await isPhoneDevice()).toBe(true)
+  })
+
+  it('falls back promptly when the Toy host does not respond', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('navigator', { userAgent: androidPhone })
+    window.toy = { getContainerState: () => new Promise(() => {}) }
+    const { isPhoneDevice } = await import('./toy')
+    const detected = isPhoneDevice()
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(await detected).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})

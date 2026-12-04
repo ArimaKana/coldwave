@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest'
+import { PointerGesture } from './pointerGesture'
+
+describe('scene pointer interactions', () => {
+  it('accepts a tap with minor finger movement', () => {
+    const gesture = new PointerGesture()
+    gesture.start(1, 100, 100)
+    expect(gesture.end(1, 103, 103)).toBe(true)
+    expect(gesture.active).toBe(false)
+  })
+  it('rejects a drag even if it returns to its starting point', () => {
+    const gesture = new PointerGesture()
+    gesture.start(1, 100, 100)
+    gesture.move(1, 160, 120)
+    expect(gesture.end(1, 100, 100)).toBe(false)
+    gesture.start(1, 100, 100)
+    expect(gesture.end(1, 100, 100)).toBe(true)
+  })
+  it('never treats either release of a pinch as a build or movement tap', () => {
+    const gesture = new PointerGesture()
+    gesture.start(1, 100, 100)
+    gesture.start(2, 200, 200)
+    expect(gesture.end(2, 200, 200)).toBe(false)
+    expect(gesture.end(1, 100, 100)).toBe(false)
+    expect(gesture.active).toBe(false)
+  })
+  it('rejects canceled gestures and releases without a prior press', () => {
+    const gesture = new PointerGesture()
+    gesture.start(1, 0, 0)
+    gesture.cancel(1)
+    expect(gesture.end(1, 0, 0)).toBe(false)
+    expect(gesture.end(2, 0, 0)).toBe(false)
+  })
+  it('consumes each completed tap only once on the following click', () => {
+    const gesture = new PointerGesture()
+    gesture.start(1, 100, 100)
+    expect(gesture.consumeTap()).toBe(false)
+    gesture.end(1, 100, 100)
+    expect(gesture.consumeTap()).toBe(true)
+    expect(gesture.consumeTap()).toBe(false)
+  })
+  it('discards a pending click when a modal opens or another gesture starts', () => {
+    const gesture = new PointerGesture()
+    gesture.start(1, 100, 100)
+    gesture.end(1, 100, 100)
+    gesture.reset()
+    expect(gesture.consumeTap()).toBe(false)
+    expect(gesture.active).toBe(false)
+    gesture.start(2, 100, 100)
+    gesture.end(2, 100, 100)
+    gesture.start(3, 100, 100)
+    expect(gesture.consumeTap()).toBe(false)
+    gesture.cancel(3)
+    expect(gesture.end(3, 100, 100)).toBe(false)
+    expect(gesture.consumeTap()).toBe(false)
+  })
+})

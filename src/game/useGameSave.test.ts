@@ -1,0 +1,233 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createCloudGameStore, formatCloudSaveFailure } from './cloudSave'
+import { createGame, endDay } from './engine'
+import { useFollowReward } from './followReward'
+import { CHEAT_SAVE_KEY, loadGame, SAVE_KEY, serializeSave } from './persistence'
+import { useGameSave } from './useGameSave'
+
+function gameAt(day: number, cheatMode = false) {
+  return { ...createGame(cheatMode), started: true, day }
+}
+
+function cloudStorage() {
+  const items: Record<string, string> = {}
+  const sdk = {
+    getCloudStorage: vi.fn(async () => ({ ...items })),
+    setCloudStorage: vi.fn(async (update: Record<string, string>) => { Object.assign(items, update) }),
+  }
+  return { items, sdk, open: async () => sdk, store: createCloudGameStore(sdk, false) }
+}
+
+describe('Toy game saves', () => {
+  let local: Map<string, string>
+  beforeEach(() => {
+    local = new Map()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => local.get(key) ?? null,
+      setItem: (key: string, value: string) => local.set(key, value),
+      removeItem: (key: string) => local.delete(key),
+    })
+  })
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+  it('prioritizes existing cloud saves over local saves and never modifies local storage when cloud is available', async () => {
+    const { sdk, open, store } = cloudStorage()
+    await store.save(serializeSave(gameAt(10)))
+    sdk.setCloudStorage.mockClear()
+    const localCopy = JSON.stringify(gameAt(3))
+    local.set(SAVE_KEY, localCopy)
+    local.set(CHEAT_SAVE_KEY, JSON.stringify(gameAt(5, true)))
+
+    const session = useGameSave(false, open)
+    expect(session.mode.value).toBe('checking')
+    expect(session.save()).toBe(false)
+    expect(await session.initialize()).toBe(true)
+    expect(session.mode.value).toBe('cloud')
+    expect(session.restored.value).toBe(true)
+    expect(session.recovered.value).toBe(false)
+    expect(session.game.day).toBe(10)
+    expect(local.get(SAVE_KEY)).toBe(localCopy)
+
+    session.game.day = 11
+    expect(await session.save()).toBe(true)
+    expect(await store.load()).toMatchObject({ day: 11 })
+    expect(local.get(SAVE_KEY)).toBe(localCopy)
+    expect(local.has(CHEAT_SAVE_KEY)).toBe(true)
+  })
+
+  it('starts a clean cloud session even if a local save exists when the cloud slot is empty', async () => {
+    const { sdk, open, store } = cloudStorage()
+    const localCopy = JSON.stringify(gameAt(6))
+    local.set(SAVE_KEY, localCopy)
+
+    const session = useGameSave(false, open)
+    expect(await session.initialize()).toBe(true)
+    expect(session.mode.value).toBe('cloud')
+    expect(session.restored.value).toBe(false)
+    expect(session.game.started).toBe(false)
+    expect(session.game.day).toBe(1)
+    expect(sdk.setCloudStorage).not.toHaveBeenCalled()
+    expect(local.get(SAVE_KEY)).toBe(localCopy)
+
+    session.game.started = true
+    session.game.day = 2
+    expect(await session.save()).toBe(true)
+    expect(await store.load()).toMatchObject({ day: 2, started: true })
+    expect(local.get(SAVE_KEY)).toBe(localCopy)
+  })
+
+  it('saves the ending and checkpoint in cloud and can retry a failed cloud rewind after reload', async () => {
+    const { open, sdk, store } = cloudStorage()
+    const game = gameAt(7)
+    endDay(game)
+    game.gameOver = '旅程结束'
+    await store.save(serializeSave(game))
+
+    const session = useGameSave(false, open)
+    await session.initialize()
+    expect(session.mode.value).toBe('cloud')
+    const recovery = useFollowReward(session.game, session.save, async () => true)
+    sdk.setCloudStorage.mockRejectedValueOnce(new Error('Offline'))
+    expect(await recovery.check('rewind')).toMatchObject({ status: 'error' })
+    expect(session.game).toMatchObject({ day: 8, gameOver: '旅程结束', previousDay: { day: 7 } })
+    expect(await store.load()).toEqual(session.game)
+    expect(await recovery.check('rewind')).toMatchObject({ status: 'rewound' })
+    expect(await store.load()).toEqual(gameAt(7))
+  })
+
+  it('fits a long journal and its checkpoint in the uncompressed cloud slot', async () => {
+    vi.stubGlobal('CompressionStream', undefined)
+    const { store } = cloudStorage()
+    const game = gameAt(7)
+    game.logs = Array.from({ length: 100 }, (_, index) => ({
+      id: 100 - index, day: 7, text: `第 ${index} 条 ${'避难所日记'.repeat(22)}`, type: 'info',
+    }))
+    endDay(game)
+    expect(new TextEncoder().encode(JSON.stringify(game)).byteLength).toBeGreaterThan(63 * 768)
+    await store.save(serializeSave(game))
+    expect((await store.load())?.previousDay).toEqual(game.previousDay)
+  })
+
+  it.each([
+    { label: 'no SDK', openCloud: async () => undefined, expectedReady: true },
+    { label: 'SDK open fails', openCloud: async () => { throw new Error('SDK load failed') }, expectedReady: false },
+  ])('falls back to local saves when cloud storage is unavailable ($label)', async ({ openCloud, expectedReady }) => {
+    local.set(SAVE_KEY, JSON.stringify(gameAt(3)))
+    const session = useGameSave(false, openCloud)
+    expect(await session.initialize()).toBe(expectedReady)
+    expect(session.mode.value).toBe('local')
+    expect(session.restored.value).toBe(true)
+    expect(session.game.day).toBe(3)
+    session.game.day = 4
+    expect(session.save()).toBe(true)
+    expect(loadGame().state.day).toBe(4)
+  })
+
+  it('falls back to local saves when getCloudStorage rejects', async () => {
+    const { sdk, open } = cloudStorage()
+    sdk.getCloudStorage.mockRejectedValueOnce(new Error('Not logged in'))
+    local.set(SAVE_KEY, JSON.stringify(gameAt(3)))
+    const session = useGameSave(false, open)
+    expect(await session.initialize()).toBe(false)
+    expect(session.mode.value).toBe('local')
+    expect(session.restored.value).toBe(true)
+    expect(session.game.day).toBe(3)
+    session.game.day = 4
+    expect(session.save()).toBe(true)
+    expect(loadGame().state.day).toBe(4)
+    expect(sdk.setCloudStorage).not.toHaveBeenCalled()
+  })
+
+  it('saves an empty cloud slot only after game progress changes and coalesces changes during a write', async () => {
+    const { sdk, open, items, store } = cloudStorage()
+    const session = useGameSave(false, open)
+    await session.initialize()
+    session.game.player = { x: 4, z: 6 }
+    expect(await session.save()).toBe(true)
+    expect(sdk.setCloudStorage).not.toHaveBeenCalled()
+
+    let finishWrite!: () => void
+    sdk.setCloudStorage.mockImplementationOnce(update => new Promise(resolve => {
+      finishWrite = () => { Object.assign(items, update); resolve() }
+    }))
+    session.game.started = true
+    const first = session.save()
+    await vi.waitFor(() => expect(sdk.setCloudStorage).toHaveBeenCalledTimes(1))
+    session.game.day = 2
+    const queued = session.save()
+    session.game.day = 3
+    expect(session.save()).toBe(queued)
+    expect(sdk.setCloudStorage).toHaveBeenCalledTimes(1)
+    finishWrite()
+    expect(await first).toBe(true)
+    expect(await queued).toBe(true)
+    expect(sdk.setCloudStorage).toHaveBeenCalledTimes(2)
+    expect(await store.load()).toMatchObject({ day: 3, started: true })
+    expect(local.has(SAVE_KEY)).toBe(false)
+  })
+
+  it('retains the original SDK error and payload diagnostics after a cloud write recovers', async () => {
+    const { sdk, open } = cloudStorage()
+    const session = useGameSave(false, open)
+    await session.initialize()
+    const cause = Object.assign(new Error('Not logged in'), { type: 'unauthorized', code: 401 })
+    sdk.setCloudStorage.mockRejectedValueOnce(cause)
+    session.game.started = true
+    expect(await session.save()).toBe(false)
+
+    const failure = session.cloudSaveFailure.value
+    expect(failure).toMatchObject({
+      operation: 'autosave', errorName: 'Error', errorMessage: 'Not logged in',
+      errorType: 'unauthorized', errorCode: 401, format: 'gzip',
+      rawBytes: new TextEncoder().encode(JSON.stringify(session.game)).byteLength,
+    })
+    expect(failure?.payloadBytes).toBeGreaterThan(0)
+    expect(failure?.chunks).toBeGreaterThan(0)
+    expect(failure?.at).toEqual(expect.any(String))
+    expect(formatCloudSaveFailure(failure!)).toContain('SDK code：401')
+    expect(formatCloudSaveFailure(failure!)).toContain('云存档自动同步')
+    expect(console.error).toHaveBeenCalledWith('[coldwave] 云存档写入失败', failure, cause)
+
+    session.game.day = 2
+    expect(await session.save()).toBe(true)
+    expect(session.cloudSaveFailure.value).toBe(failure)
+  })
+
+  it('splits UTF-8 saves within Toy limits and rejects missing chunks by falling back to local save', async () => {
+    // Exercise the uncompressed format too, including a multibyte character crossing a chunk boundary.
+    vi.stubGlobal('CompressionStream', undefined)
+    const { open, items, store, sdk } = cloudStorage()
+    const state = gameAt(3)
+    state.logs[0]!.text = '寒潮营地🌨️'.repeat(300)
+    await store.save(JSON.stringify(state))
+    expect(Object.keys(items).length).toBeGreaterThan(2)
+    for (const [name, value] of Object.entries(items)) {
+      expect(name).toMatch(/^[a-zA-Z0-9_-]{1,128}$/)
+      expect(new TextEncoder().encode(value).length).toBeLessThanOrEqual(1024)
+    }
+    expect((await store.load())?.logs[0]?.text).toBe(state.logs[0]?.text)
+
+    delete items[`${SAVE_KEY}-2`]
+    local.set(SAVE_KEY, JSON.stringify(gameAt(5)))
+    const session = useGameSave(false, open)
+    sdk.setCloudStorage.mockClear()
+    expect(await session.initialize()).toBe(false)
+    expect(session.mode.value).toBe('local')
+    expect(session.game.day).toBe(5)
+    expect(sdk.setCloudStorage).not.toHaveBeenCalled()
+  })
+
+  it('reports CloudSaveSizeError diagnostics when an autosave exceeds Toy cloud storage limits', async () => {
+    vi.stubGlobal('CompressionStream', undefined)
+    const { open, sdk } = cloudStorage()
+    const session = useGameSave(false, open)
+    await session.initialize()
+    session.game.started = true
+    session.game.logs[0]!.text = '寒潮'.repeat(10_000)
+    expect(await session.save()).toBe(false)
+    expect(session.cloudSaveFailure.value).toMatchObject({ operation: 'autosave', errorName: 'CloudSaveSizeError', format: 'json' })
+    expect(session.cloudSaveFailure.value?.chunks).toBeGreaterThan(63)
+    expect(sdk.setCloudStorage).not.toHaveBeenCalled()
+  })
+})

@@ -1,0 +1,134 @@
+/* The preparation week uses white panels and pale blue accents; winter retains the blue theme. */
+.app-shell:not(.winter) {
+  color-scheme: light;
+  background: #cce7fb;
+  color: #314f68;
+  --panel: #ffffff;
+  --text: #314f68;
+  --line: #80acd338;
+  --muted: #5f7b91;
+  --accent: #4a81ac;
+  --danger: #b64e47;
+  --glass: linear-gradient(145deg, #ffffff, #f7fbff);
+}
+.app-shell:not(.winter) .scene-vignette { background: linear-gradient(180deg, #d4ebfb18, transparent 24%, transparent 78%, #557da312); }
+.app-shell:not(.winter) .scene-state { background: #e8f4fc; }
+.app-shell:not(.winter) .scene-mode-panel { border-color: #8b9f9d55; box-shadow: 0 5px 22px #29372f22; }
+.app-shell:not(.winter) .scene-layer-switch { scrollbar-color: #8aaac74d transparent; }
+.app-shell:not(.winter) .scene-layer-switch button:hover:not(.active) { background: #edf6fd; }
+.app-shell:not(.winter) .scene-layer-switch button.active { color: #2d4e69; background: #dceef9; box-shadow: inset 0 0 0 1px #6ea0c688; }
+.app-shell:not(.winter) .dig-floor-button { color: #3c688a; background: #e5f1fb; border-color: #91bad966; }
+.app-shell:not(.winter) .dig-floor-button:hover:not(:disabled) { background: #d5ebfc; border-color: #74a6cc; }
+.surface-job-board { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 0 13px; color: var(--text); background: var(--glass); border: 1px solid #8b9f9d55; border-radius: 13px; box-shadow: 0 5px 22px #29372f22; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); font-size: 12px; }
+.surface-job-board:hover { background: #e6f2fc; }
+.app-shell:not(.winter) .surface-region-marker { min-height: 36px; color: #315774; border-color: #8eb5ce; background: #f7fcff; box-shadow: 0 3px 10px #28435a40; }
+.app-shell:not(.winter) .surface-region-marker:hover { background: #dceefb; }
+.app-shell:not(.winter) .surface-region-marker small { display: inline; color: #476e86; font-size: 10px; }
+.app-shell:not(.winter) .community-era-switch button.active { color: #745738; background: #eee2d1; }
+.app-shell:not(.winter) button:disabled { opacity: .46; }
+.app-shell:not(.winter) button:not(:disabled):active { filter: brightness(.97); }
+.app-shell:not(.winter) .hud-top { border-color: #8fb8d653; box-shadow: 0 4px 18px #42688920; }
+.app-shell:not(.winter) :is(.game-dock, .build-placement, .build-tray, .furniture-quick-actions) {
+  border-color: #8fb8d653;
+  box-shadow: 0 6px 22px #42688926, inset 0 1px #ffffffc7;
+}
+.app-shell:not(.winter) .day-mark { color: #648fb4; background: #eaf5ff; border-color: #a6c9e565; }
+.app-shell:not(.winter) :is(.day-capsule strong span, .day-capsule small, .status-caption, .action-counter small) { color: var(--muted); }
+.app-shell:not(.winter) .status-caption i { background: #73a9cf; box-shadow: 0 0 7px #8dbedf30; }
+.app-shell:not(.winter) .status-caption i.warning { background: var(--danger); }
+.app-shell:not(.winter) :is(.status-values svg, .resource-capsule button svg) { color: #638eae; }
+.app-shell:not(.winter) :is(.icon-button, .action-counter, .game-dock button) { color: #597d9b; }
+.app-shell:not(.winter) :is(.utility-controls .icon-button, .action-menu-button) { background: #e5f1fb; border-color: #a4c4df5e; }
+.app-shell:not(.winter) .utility-controls .icon-button.selected { color: #2b6491; background: #cde5fa; border-color: #5d98c4; }
+.app-shell:not(.winter) .action-menu-button:hover { background: #d7ebfb; }
+.app-shell:not(.winter) .follow-reward-button { color: #3c688a; background: #e5f1fb; border-color: #a4c4df5e; }
+.app-shell:not(.winter) .follow-reward-button:hover:not(:disabled) { background: #d7ebfb; }
+.app-shell:not(.winter) :is(.icon-button:hover, .icon-button.selected, .game-dock button:hover, .game-dock button.active) { color: #3e729a; background: #d7ebfb; }
+.app-shell:not(.winter) :is(.status-capsule:hover, .resource-capsule button:hover) { background: #8fbde520; }
+.app-shell:not(.winter) :is(.resource-capsule .credit-count, .resource-capsule .credit-count svg, .resource-capsule .action-counter svg) { color: #527fa4; }
+.app-shell:not(.winter) .end-day-button { color: #3c688a; background: #d5ebfc; border-color: #91bad966; }
+.app-shell:not(.winter) .end-day-button:hover { background: #c4e2f9; box-shadow: 0 2px 10px #6d9fca26; }
+
+/* Build cards and the selected object's compact details. */
+.app-shell:not(.winter) .build-options { scrollbar-color: #8aaac74d transparent; }
+.app-shell:not(.winter) .build-option { color: #557e9f; background: #ffffff; border-color: #91b5d333; }
+.app-shell:not(.winter) .build-option:hover:not(:disabled) { background: #e8f4fd; border-color: #92b9d7; }
+.app-shell:not(.winter) .build-option.chosen { background: #daedfc; border-color: #78a9cf; box-shadow: inset 0 0 0 1px #78a9cf33; }
+.app-shell:not(.winter) :is(.build-option-cost, .build-placement small) { color: var(--muted); }
+.app-shell:not(.winter) .build-option-top > small { color: #315a7c; background: #e3f0fb; box-shadow: inset 0 0 0 1px #8fb8d63d; }
+.app-shell:not(.winter) .build-option.chosen .build-option-top > small { color: #234f73; background: #c5e0f6; }
+.app-shell:not(.winter) :is(.build-option > strong, .build-placement strong) { color: #314f68; }
+.app-shell:not(.winter) .build-option-cost > span:first-child { color: #527fa4; }
+.app-shell:not(.winter) .build-option-cost > span { color: #315a7c; background: #edf6fdf2; box-shadow: inset 0 0 0 1px #8fb8d63d; }
+
+/* Every dialog inherits the same daylight palette, including stories and settings. */
+.app-shell:not(.winter) .modal-backdrop { background: #304e6a52; }
+.app-shell:not(.winter) .modal-card {
+  background: radial-gradient(ellipse at top left, #ffffff, transparent 70%), #f7fbff;
+  border-color: #90b5d552;
+  box-shadow: 0 24px 80px #304e6a3d, inset 0 1px #fff;
+  scrollbar-color: #95b5cf transparent;
+}
+.app-shell:not(.winter) .modal-card h2 { color: #2d4e69; }
+.app-shell:not(.winter) .panel-head { background: #fffffff7; }
+.app-shell:not(.winter) :is(
+  .panel-meta, .eyebrow, .modal-story, .modal-footnote, .system-message p,
+  .event-day, .choice-index, .event-choices small, .event-note, .advance-summary small,
+  .expansion-costs span, .expansion-costs small, .expansion-note, .pack-label,
+  .stock-summary .overline, .stock-summary > strong small, .inventory-table small,
+  .journal-list article > span, .journal-list p, .temperature-row > div > span,
+  .vital-row small,
+  .section-heading > span, .quick-actions small,
+  .report-grid span
+) { color: var(--muted); }
+.app-shell:not(.winter) :is(.system-message > span, .text-button, .inventory-table svg, .temperature-row, .vital-row > div:first-child, .production-report p) { color: #527da0; }
+.app-shell:not(.winter) .intro-decoration { color: #6c9cc22b; }
+.app-shell:not(.winter) .intro-grant strong { color: #527fa4; }
+.app-shell:not(.winter) .primary-button { color: #2c597a; background: #c2e1fb; box-shadow: inset 0 1px #ffffff35; }
+.app-shell:not(.winter) .primary-button:hover { background: #b1d6f4; }
+.app-shell:not(.winter) :is(.secondary-button, .quick-actions button) { color: #4e789b; background: #e6f2fc; }
+.app-shell:not(.winter) :is(.secondary-button:hover, .quick-actions button:hover) { background: #d8ebfa; }
+.app-shell:not(.winter) :is(.system-message, .event-choices button, .expansion-costs > div) { background: #edf6fd; }
+.app-shell:not(.winter) .event-choices button:hover { background: #dfeffb; border-color: #8cb4d4; }
+.app-shell:not(.winter) .modal-emblem { background: #e7f2fb; color: #638daf; }
+.app-shell:not(.winter) .shop-card { background: linear-gradient(145deg, #ffffff, #f0f7fd); }
+.app-shell:not(.winter) .danger-badge.safe { color: #36765c; background: #e6f3ec; }
+.app-shell:not(.winter) .danger-badge.low { color: #3e759e; background: #e6f1fb; }
+.app-shell:not(.winter) .danger-badge.medium { color: #8c601f; background: #fbefdc; }
+.app-shell:not(.winter) .danger-badge.high { color: #a34e3f; background: #fbeae5; }
+.app-shell:not(.winter) .expedition-location { background: #edf6fd; }
+.app-shell:not(.winter) .expedition-location.selected { border-color: #6b9fc6; background: #dfeffb; }
+.app-shell:not(.winter) .location-unlock { color: var(--muted); }
+.app-shell:not(.winter) .shop-item-icon > svg { filter: brightness(.62) saturate(1.1); }
+.app-shell:not(.winter) .buy-button { color: #49799f; background: #e0f0fc; border-color: #8eb8d952; }
+.app-shell:not(.winter) .buy-button:hover { background: #d1e8fa; }
+.app-shell:not(.winter) .person-avatar { color: #537a99; background: linear-gradient(145deg, #eaf5fe, #d5e8f7); }
+.app-shell:not(.winter) .person-role { background: #e7f2fb; }
+.app-shell:not(.winter) .journal-list article { border-color: var(--line); }
+.app-shell:not(.winter) .journal-list i { background: #8daac0; }
+.app-shell:not(.winter) .journal-list .good i { background: #6b9fc6; }
+.app-shell:not(.winter) .journal-list .warning i { background: #ba8b43; }
+.app-shell:not(.winter) .level-tag { color: #5f809b; background: #e4f1fb; }
+.app-shell:not(.winter) .quality-switch { background: #e5eff7; }
+.app-shell:not(.winter) .quality-switch button { color: var(--muted); }
+.app-shell:not(.winter) .quality-switch button.active { color: #2c597a; background: #badcf5; }
+.app-shell:not(.winter) .save-diagnostic { color: #456b88; background: #edf6fd; border-color: #90b5d552; }
+.app-shell:not(.winter) .meter { background: #dceaf4; }
+.app-shell:not(.winter) .meter > i:not(.low) { background: #7eaed3; }
+.app-shell:not(.winter) .switch { background: #dceaf6; border-color: #88b0cf55; }
+.app-shell:not(.winter) .switch > i { background: #92b4cf; }
+.app-shell:not(.winter) .switch.on { background: #8ebce0; }
+.app-shell:not(.winter) .switch.on > i { background: #ffffff; }
+.app-shell:not(.winter) .restart-button { color: #a35a4b; }
+.app-shell:not(.winter) .toast { color: #466d8b; background: #fffffff5; border-color: #8cb3d359; box-shadow: 0 8px 22px #395a7722; }
+.app-shell:not(.winter) .toast > svg { color: #6699bf; }
+.app-shell:not(.winter) .toast.error { border-color: #b86a565e; }
+.app-shell:not(.winter) .toast.error > svg { color: var(--danger); }
+.app-shell:not(.winter) .pet-habitat-chip { background: #e6f2fc; color: var(--muted); }
+.app-shell:not(.winter) .pet-habitat-chip.active { background: #e1f4ea; color: #2d7055; }
+.app-shell:not(.winter) .pet-habitat-chip.missing { background: #fbefdc; color: #8c5a1f; }
+.app-shell:not(.winter) .pet-bond-badge { color: #b94e63; }
+.app-shell:not(.winter) .pet-reaction-quote { background: #edf6fd; color: var(--text); }
+.app-shell:not(.winter) .terrarium-preview-card,
+.app-shell:not(.winter) .pet-roster-card { background: #edf6fd; }
+.app-shell:not(.winter) .pet-roster-status.active { color: #2d7055; }

@@ -1,0 +1,11 @@
+node_modules/
+dist/
+/release/
+.DS_Store
+*.local
+coverage/
+.playwright/
+artifacts/
+.env
+.env.*
+!.env.example

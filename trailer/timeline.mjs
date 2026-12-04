@@ -1,8 +1,8 @@
 // Single source of truth for the 77.3s v0.5.2 update showcase,
-// synchronized to the exact bar lines of trailer/music/v052-update.mp3
-// ("Warm Beneath the Frost", 112.50 BPM, 4/4, 1 bar = 64/30s = 2.1333s).
+// synchronized to trailer/music/v052-update.mp3 (Suno remix of "Warm Beneath the Frost",
+// ~112.35 BPM, 4/4; continuous uncut window 0:56.80 -> 2:14.13).
 //
-// Fresh reverse-hook structure (zero hype copy, minimalist frosted-glass pills):
+// Fresh reverse-hook structure (zero hype copy, uniform large bottom-left pills):
 //   Cold Open (in-medias-res loot & fight) -> Warm Pets -> Underground 3 Floors
 //   -> Power Plant & Floor Heating -> Full-Loadout Raid Finale -> Clean Minimalist Outro
 //
@@ -18,13 +18,16 @@ export const FPS = 30
 export const WIDTH = 1920
 export const HEIGHT = 1080
 
-// Exact 112.50 BPM 4/4 bar line: bar N = (N - 1) * 64 / 30s (exact integer frames @ 30fps).
+// Exact 112.50 BPM 4/4 bar grid offset from MUSIC_START = 56.800s so the continuous
+// uncut Suno window lands its 65.33s Rhodes sparkle breakdown on 0:08.53 (pet_find),
+// 112.35s guitar climax into the raid finale, and 129.44s serene Rhodes outro on 1:12.53!
 const BAR_SEC = 64 / 30
-const barAt = n => (n - 1) * BAR_SEC
+const MUSIC_START = 56.800
+const barAt = n => MUSIC_START + (n - 1) * BAR_SEC
 
 export const MUSIC = {
   file: 'trailer/music/v052-update.mp3',
-  start: 0.000,
+  start: MUSIC_START,
   bars: {
     1: barAt(1),   // 0:00.00 Cold Open: driving Moog bass + tight beat (Loot & instant use)
     5: barAt(5),   // 0:08.53 Chapter I: warm Rhodes + nylon guitar (Pet discovery modal)

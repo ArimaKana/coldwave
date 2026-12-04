@@ -1,7 +1,5 @@
-// Capture v0.4.2 update promotional covers directly from the live 3D game:
-// combines an icy blizzard 3D extraction combat shot with a warm multi-room
-// underground shelter diorama highlighting the new v0.4.2 furniture & characters,
-// plus bold v0.4.2 update Songti typography.
+// Capture the v0.5.2 trailer covers from the live rifle raid and powered shelter,
+// with the game's red panda portrait in the foreground.
 // Run: node marketing/capture.mjs
 import fs from 'node:fs'
 import path from 'node:path'
@@ -20,10 +18,8 @@ const VARIANTS = [
     width: 1920,
     height: 1080,
     layout: 'wide',
-    // Frame the right half prominently on v0.4.2 new rooms: RGB gaming desk, claw machine, figure cabinet, neon lamps, billiards + living room aquarium, cat condo & redesigned residents.
-    shelter: { target: [2.2, -5.6], zoom: 2.48 },
-    // Wide enough raid framing so companion, hero, 5-pellet shotgun tracers, fiery barrel blast, wolf & golden safe all sit cleanly in the lower-left.
-    raid: { zoom: 1.12, shiftX: -28.5, shiftY: 16.5, scale: 1.0 },
+    shelter: { target: [0, -4.5], zoom: 2.1 },
+    raid: { zoom: 1.28, shiftX: -28.5, shiftY: 16.5 },
     splitTop: 57,
     splitBottom: 47,
   },
@@ -32,10 +28,10 @@ const VARIANTS = [
     width: 1600,
     height: 1200,
     layout: 'classic',
-    shelter: { target: [1.8, -6.8], zoom: 2.24 },
-    raid: { zoom: .98, shiftX: -31.5, shiftY: 16.5, scale: 1.0 },
-    splitTop: 55,
-    splitBottom: 48,
+    shelter: { target: [-.5, -4.1], zoom: 1.82 },
+    raid: { zoom: 1.08, shiftX: -29, shiftY: 16.5 },
+    splitTop: 60,
+    splitBottom: 49,
   },
 ]
 
@@ -84,6 +80,8 @@ async function openGamePage(browser, url, save, width, height, errors) {
     await page.evaluate(dt => window.__vt.step(dt), 1000 / FPS)
     await page.waitForTimeout(15)
   }
+  const day = await page.evaluate(() => document.getElementById('app').__vue_app__._instance.setupState.game.day)
+  assert.equal(day, save.day, 'Cover capture save did not load')
   return { context, page }
 }
 
@@ -114,7 +112,7 @@ async function captureRaidLayer(browser, url, raidSave, variant, errors) {
       setup.searchLocationId = 'powerPlant'
       setup.startManualExpedition({
         locationId: 'powerPlant',
-        loadout: { weapon: 'shotgun', axe: true, ammo: 12, firstAid: 3, companionId: 'survivor-13' },
+        loadout: { weapon: 'rifle', axe: true, bodyArmor: true, magazines: 3, firstAid: 3, companionId: 'survivor-13' },
       })
     })
     for (let i = 0; ; i++) {
@@ -130,8 +128,8 @@ async function captureRaidLayer(browser, url, raidSave, variant, errors) {
       .raid-world-ui, .raid-crosshair, .raid-desktop-actions, .raid-cinema-grain { display: none !important; }
     ` })
 
-    // Stage a tight, dramatic blizzard firefight around Barrel #1 (14, 11.5) & Golden Safe (18, 13).
-    const aimScreen = await page.evaluate(zoom => {
+    // Stage the duo and the enemies around the first explosive barrel at the power plant.
+    const { aimScreen, activeWeapon, magAmmo } = await page.evaluate(zoom => {
       const { state, camera, host } = window.__raid
       camera.zoom = zoom
       camera.updateProjectionMatrix()
@@ -170,14 +168,20 @@ async function captureRaidLayer(browser, url, raidSave, variant, errors) {
       window.__vt.step(1000 / 30, 14)
       const bounds = host.getBoundingClientRect()
       const p = camera.project(camera.position.clone().set(barrel.x, .75, barrel.z))
-      return [bounds.left + (p.x + 1) * bounds.width / 2, bounds.top + (1 - p.y) * bounds.height / 2]
+      return {
+        aimScreen: [bounds.left + (p.x + 1) * bounds.width / 2, bounds.top + (1 - p.y) * bounds.height / 2],
+        activeWeapon: state.activeWeapon,
+        magAmmo: state.magAmmo,
+      }
     }, raid.zoom)
+    assert.equal(activeWeapon, 'rifle', 'The cover raid did not equip the rifle')
 
     await page.mouse.move(aimScreen[0], aimScreen[1])
     await page.evaluate(dt => window.__vt.step(dt, 2), 1000 / FPS)
     await page.mouse.down()
     await page.mouse.up()
     await page.evaluate(dt => window.__vt.step(dt, 3), 1000 / FPS)
+    assert(await page.evaluate(ammo => window.__raid.state.magAmmo < ammo, magAmmo), 'The cover raid rifle did not fire')
 
     const rawPath = path.join(RAW, `${name}-raid.png`)
     await page.screenshot({ path: rawPath, animations: 'allow' })
@@ -212,6 +216,7 @@ async function composeCover(browser, shelterPath, raidPath, variant, errors) {
   const { name, width, height, layout, splitTop, splitBottom, raid } = variant
   const shelterData = `data:image/png;base64,${fs.readFileSync(shelterPath).toString('base64')}`
   const raidData = `data:image/png;base64,${fs.readFileSync(raidPath).toString('base64')}`
+  const pandaData = `data:image/webp;base64,${fs.readFileSync(path.join(ROOT, 'src/assets/pets/redpanda-russet.webp')).toString('base64')}`
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })
   try {
     const page = await context.newPage()
@@ -240,8 +245,7 @@ async function composeCover(browser, shelterPath, raidPath, variant, errors) {
   .layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
   .shelter-layer { filter: contrast(1.06) saturate(1.12); }
   .raid-layer {
-    transform: translate(${raid.shiftX}%, ${raid.shiftY}%) scale(${raid.scale});
-    transform-origin: center center;
+    transform: translate(${raid.shiftX}%, ${raid.shiftY}%);
     filter: contrast(1.08) saturate(1.12);
   }
   /* Cold arctic blue wash seamlessly hiding the top shift edge and setting the -58°C blizzard tone. */
@@ -265,82 +269,58 @@ async function composeCover(browser, shelterPath, raidPath, variant, errors) {
   .classic .scrim {
     position: absolute; inset: 0; pointer-events: none;
     background:
-      linear-gradient(180deg, rgba(6, 15, 26, .94) 0%, rgba(8, 19, 32, .82) 31%, rgba(8, 19, 32, .20) 47%, rgba(8, 19, 32, 0) 58%),
+      radial-gradient(ellipse 64% 48% at 20% 17%, rgba(6, 15, 26, .62) 0%, rgba(6, 15, 26, 0) 100%),
       radial-gradient(ellipse 50% 52% at 78% 72%, rgba(255, 178, 88, .12) 0%, rgba(255, 178, 88, 0) 70%);
   }
 
   .seam-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
-  /* Bold Songti SC / Noto Serif SC 900 Black v0.4.2 Update hero title lockup. */
+  .panda {
+    position: absolute; right: 3%; bottom: 1.6%; width: 23%;
+    filter: drop-shadow(0 16px 18px rgba(10, 7, 5, .72));
+  }
+  .classic .panda { right: 2%; bottom: 2.1%; width: 28%; }
+
   #cover-logo {
     position: absolute; z-index: 10; color: #f6fbff;
+    top: 6%; left: 4.2%;
     font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STZhongsong", serif;
   }
   #cover-logo .version-pill {
-    display: inline-flex; align-items: center; gap: 12px;
-    padding: 10px 26px; margin-bottom: 18px;
+    display: inline-flex; align-items: center;
+    padding: 10px 24px; margin-bottom: 19px;
     border: 1.8px solid rgba(255, 206, 120, .82); border-radius: 999px;
     background: linear-gradient(90deg, rgba(38, 24, 10, .86) 0%, rgba(16, 26, 40, .86) 100%);
-    backdrop-filter: blur(8px);
-    font: 700 24px/1 "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
-    letter-spacing: .18em; color: #ffe09c;
+    font: 700 36px/1 "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    letter-spacing: .06em; color: #ffe09c;
     box-shadow: 0 8px 28px rgba(3, 10, 18, .58), 0 0 22px rgba(255, 190, 96, .22);
   }
-  #cover-logo .version-pill i {
-    width: 10px; height: 10px; border-radius: 50%; background: #ffbe5c;
-    box-shadow: 0 0 12px #ffbe5c;
-  }
   #cover-logo .main {
-    font-weight: 900; font-size: 146px; line-height: 1.04; letter-spacing: .04em; white-space: nowrap;
+    font-weight: 900; font-size: 162px; line-height: 1.04; letter-spacing: .04em;
     background: linear-gradient(180deg, #ffffff 0%, #eef7ff 62%, #cbe5f8 100%);
     -webkit-background-clip: text; -webkit-text-fill-color: transparent;
     filter: drop-shadow(0 4px 0 #2d4d66) drop-shadow(0 12px 30px rgba(4, 14, 26, .92));
   }
   #cover-logo .minor {
-    display: flex; align-items: center; gap: 20px; margin-top: 14px;
+    display: flex; align-items: center; gap: 20px; margin-top: 10px;
   }
   #cover-logo .minor::before, #cover-logo .minor::after {
     content: ''; height: 2px; flex: 1;
     background: linear-gradient(90deg, rgba(168, 218, 248, .15), rgba(196, 232, 255, .88), rgba(168, 218, 248, .15));
   }
   #cover-logo .minor span {
-    font-weight: 900; font-size: 52px; line-height: 1.1; letter-spacing: .34em; padding-left: .34em;
+    font-weight: 900; font-size: 68px; line-height: 1.1; letter-spacing: .24em; padding-left: .24em;
     color: #f0f8ff; text-shadow: 0 3px 0 #27445b, 0 8px 24px rgba(5, 16, 28, .92);
   }
   #cover-logo .update-hook {
-    margin-top: 18px;
-    font: 900 44px/1.18 "Songti SC", "Noto Serif SC", "Source Han Serif SC", serif;
-    letter-spacing: .09em; white-space: nowrap;
-    background: linear-gradient(90deg, #a6e2ff 0%, #ffffff 48%, #ffd788 100%);
-    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-    filter: drop-shadow(0 3px 0 rgba(14, 28, 44, .95)) drop-shadow(0 8px 22px rgba(3, 10, 18, .95));
+    margin-top: 24px;
+    font: 700 42px/1.25 "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    color: #ffe0ad;
+    text-shadow: 0 3px 4px #0e1c2c, 0 8px 22px #030a12;
   }
-  #cover-logo .feature-chips {
-    margin-top: 18px; display: flex; flex-wrap: wrap; gap: 10px 12px;
-    font: 600 20px/1 "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
-    letter-spacing: .10em;
-  }
-  #cover-logo .chip {
-    display: inline-flex; align-items: center; gap: 9px;
-    padding: 9px 16px; border-radius: 10px;
-    background: rgba(8, 21, 35, .78);
-    border: 1.2px solid rgba(176, 220, 250, .36);
-    color: #ecf6ff;
-    box-shadow: 0 6px 20px rgba(3, 10, 18, .55);
-  }
-  #cover-logo .chip b { width: 7px; height: 7px; border-radius: 50%; display: block; }
-  #cover-logo .chip.ice b { background: #8be0ff; box-shadow: 0 0 8px #8be0ff; }
-  #cover-logo .chip.combat b { background: #ff9a68; box-shadow: 0 0 8px #ff9a68; }
-  #cover-logo .chip.warm b { background: #ffd882; box-shadow: 0 0 8px #ffd882; }
-
-  #cover-logo.wide { left: 68px; top: 44px; width: 760px; }
-  #cover-logo.wide .minor { max-width: 610px; }
-  #cover-logo.classic { left: 0; right: 0; top: 34px; width: 1080px; margin: 0 auto; text-align: center; }
-  #cover-logo.classic .main { font-size: 148px; }
-  #cover-logo.classic .minor { max-width: 680px; margin: 12px auto 0; }
-  #cover-logo.classic .minor span { font-size: 50px; }
-  #cover-logo.classic .update-hook { margin-top: 14px; font-size: 46px; }
-  #cover-logo.classic .feature-chips { justify-content: center; margin-top: 16px; }
+  .classic #cover-logo .main { font-size: 140px; }
+  .classic #cover-logo .minor span { font-size: 62px; }
+  .classic #cover-logo .update-hook { font-size: 37px; }
 </style>
 </head>
 <body>
@@ -384,16 +364,12 @@ async function composeCover(browser, shelterPath, raidPath, variant, errors) {
       <line x1="${x1}" y1="-10" x2="${x2}" y2="${height + 10}" stroke="url(#seamGlow)" stroke-width="5" filter="url(#glow)" />
       <line x1="${x1}" y1="-10" x2="${x2}" y2="${height + 10}" stroke="url(#seamCore)" stroke-width="1.6" />
     </svg>
-    <div id="cover-logo" class="${layout}" aria-label="极寒末世模拟器 v0.4.2 重磅更新">
-      <div class="version-pill"><i></i>v0.4.2 重磅更新</div>
+    <img class="panda" src="${pandaData}" alt="小熊猫" />
+    <div id="cover-logo" aria-label="极寒末世模拟器 v0.5.2 更新介绍">
+      <div class="version-pill">v0.5.2 更新介绍</div>
       <div class="main">极寒末世</div>
       <div class="minor"><span>模拟器</span></div>
-      <div class="update-hook">3D 实时搜打撤上线</div>
-      <div class="feature-chips">
-        <span class="chip ice"><b></b>地上县城 · 地下避难所</span>
-        <span class="chip combat"><b></b>新枪斧 · 7 大废墟</span>
-        <span class="chip warm"><b></b>新家具 · 免费换材质</span>
-      </div>
+      <div class="update-hook">宠物收养 · 地下三层 · 搜打撤升级</div>
     </div>
   </div>
 </body>
@@ -401,12 +377,13 @@ async function composeCover(browser, shelterPath, raidPath, variant, errors) {
 
     await page.setContent(html, { waitUntil: 'load' })
     await page.evaluate(() => document.fonts.ready)
+    assert(await page.evaluate(() => [...document.images].every(img => img.naturalWidth > 0)), 'A cover image did not load')
     const bounds = await page.locator('#cover-logo').boundingBox()
     assert(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= height, 'Title logo exceeded cover bounds')
     assert.deepEqual(errors, [], `Browser errors during cover capture: ${errors.join('; ')}`)
     const outPath = path.join(OUT, `${name}.png`)
     await page.screenshot({ path: outPath })
-    console.log(`${name}.png: ${width}x${height}; v0.4.2 update dual-world cover; no browser errors`)
+    console.log(`${name}.png: ${width}x${height}; no browser errors`)
   } finally {
     await context.close()
   }
@@ -424,7 +401,7 @@ try {
   })
   for (const variant of VARIANTS) {
     const errors = []
-    const shelterPath = await captureShelterLayer(browser, url, states.late43, variant, errors)
+    const shelterPath = await captureShelterLayer(browser, url, states.sanctuary, variant, errors)
     const raidPath = await captureRaidLayer(browser, url, states.raidPrep, variant, errors)
     await composeCover(browser, shelterPath, raidPath, variant, errors)
   }

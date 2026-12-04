@@ -1,6 +1,5 @@
-// Capture the v0.5.2 trailer covers from the live rifle raid and powered shelter,
-// with the game's red panda portrait in the foreground.
-// Run: node marketing/capture.mjs
+// Capture the v0.5.2 trailer covers from the live rifle raid and powered shelter.
+// Run: node marketing/capture.mjs [--clean]
 import fs from 'node:fs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
@@ -12,7 +11,25 @@ const OUT = path.join(ROOT, 'marketing')
 const RAW = path.join(ROOT, 'artifacts/marketing')
 const FPS = 30
 
-const VARIANTS = [
+const CLASSIC = {
+  name: 'cover-4x3',
+  width: 1600,
+  height: 1200,
+  layout: 'classic',
+  shelter: { target: [-.5, -4.1], zoom: 1.82 },
+  raid: { zoom: 1.08, shiftX: -29, shiftY: 16.5 },
+  splitTop: 60,
+  splitBottom: 49,
+}
+
+const CLEAN = {
+  ...CLASSIC,
+  name: 'cover-clean-4x3',
+  clean: true,
+  shelter: { target: [-3.3, -7.1], zoom: 2.12 },
+}
+
+const UPDATE_VARIANTS = [
   {
     name: 'cover-16x9',
     width: 1920,
@@ -23,16 +40,7 @@ const VARIANTS = [
     splitTop: 57,
     splitBottom: 47,
   },
-  {
-    name: 'cover-4x3',
-    width: 1600,
-    height: 1200,
-    layout: 'classic',
-    shelter: { target: [-.5, -4.1], zoom: 1.82 },
-    raid: { zoom: 1.08, shiftX: -29, shiftY: 16.5 },
-    splitTop: 60,
-    splitBottom: 49,
-  },
+  CLASSIC,
 ]
 
 function installShelterCamera() {
@@ -213,10 +221,10 @@ function snowFlakesSvg(width, height, maxXRatio) {
 }
 
 async function composeCover(browser, shelterPath, raidPath, variant, errors) {
-  const { name, width, height, layout, splitTop, splitBottom, raid } = variant
+  const { name, width, height, layout, splitTop, splitBottom, raid, clean } = variant
   const shelterData = `data:image/png;base64,${fs.readFileSync(shelterPath).toString('base64')}`
   const raidData = `data:image/png;base64,${fs.readFileSync(raidPath).toString('base64')}`
-  const pandaData = `data:image/webp;base64,${fs.readFileSync(path.join(ROOT, 'src/assets/pets/redpanda-russet.webp')).toString('base64')}`
+  const panda = clean ? '' : fs.readFileSync(path.join(ROOT, 'src/assets/pets/redpanda-russet.webp')).toString('base64')
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })
   try {
     const page = await context.newPage()
@@ -321,6 +329,9 @@ async function composeCover(browser, shelterPath, raidPath, variant, errors) {
   .classic #cover-logo .main { font-size: 140px; }
   .classic #cover-logo .minor span { font-size: 62px; }
   .classic #cover-logo .update-hook { font-size: 37px; }
+  #cover-logo.clean { top: 12%; }
+  #cover-logo.clean .main { font-size: 172px; }
+  #cover-logo.clean .minor span { font-size: 72px; }
 </style>
 </head>
 <body>
@@ -364,12 +375,12 @@ async function composeCover(browser, shelterPath, raidPath, variant, errors) {
       <line x1="${x1}" y1="-10" x2="${x2}" y2="${height + 10}" stroke="url(#seamGlow)" stroke-width="5" filter="url(#glow)" />
       <line x1="${x1}" y1="-10" x2="${x2}" y2="${height + 10}" stroke="url(#seamCore)" stroke-width="1.6" />
     </svg>
-    <img class="panda" src="${pandaData}" alt="小熊猫" />
-    <div id="cover-logo" aria-label="极寒末世模拟器 v0.5.2 更新介绍">
-      <div class="version-pill">v0.5.2 更新介绍</div>
+    ${clean ? '' : `<img class="panda" src="data:image/webp;base64,${panda}" alt="小熊猫" />`}
+    <div id="cover-logo"${clean ? ' class="clean"' : ''} aria-label="极寒末世模拟器${clean ? '' : ' v0.5.2 更新介绍'}">
+      ${clean ? '' : '<div class="version-pill">v0.5.2 更新介绍</div>'}
       <div class="main">极寒末世</div>
       <div class="minor"><span>模拟器</span></div>
-      <div class="update-hook">宠物收养 · 地下三层 · 搜打撤升级</div>
+      ${clean ? '' : '<div class="update-hook">宠物收养 · 地下三层 · 搜打撤升级</div>'}
     </div>
   </div>
 </body>
@@ -399,9 +410,12 @@ try {
     channel: 'chrome', headless: true,
     args: ['--ignore-gpu-blocklist', '--window-size=1920,1200', '--hide-scrollbars', '--mute-audio'],
   })
-  for (const variant of VARIANTS) {
+  const variants = process.argv.includes('--clean') ? [CLEAN] : UPDATE_VARIANTS
+  for (const variant of variants) {
     const errors = []
-    const shelterPath = await captureShelterLayer(browser, url, states.sanctuary, variant, errors)
+    const shelter = states.sanctuary
+    const save = variant.clean ? { ...shelter, pets: shelter.pets.filter(pet => pet.species !== 'redpanda') } : shelter
+    const shelterPath = await captureShelterLayer(browser, url, save, variant, errors)
     const raidPath = await captureRaidLayer(browser, url, states.raidPrep, variant, errors)
     await composeCover(browser, shelterPath, raidPath, variant, errors)
   }

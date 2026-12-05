@@ -42,7 +42,7 @@ import { furnitureRotation, nextRotation } from './game/rotation'
 import { autoExplore, beginManualExpedition, DEFAULT_SURFACE_LOCATION, EXTRACTION_DURATION, MAX_CARRIED_MAGAZINES, downRaidCompanion, restartPowerPlant, settleManualExpedition, surfaceLocation, SURFACE_LOCATIONS, type AutoExploreReport, type ManualExpeditionSession, type RaidLoadout, type RaidResult, type RaidSettlement, type SurfaceLocationId, type SurfaceRegionAction, type SurfaceRegionMarker } from './game/extraction'
 import { SURFACE_JOBS, type SurfaceJob } from './game/surfaceJobs'
 
-const { game, mode: saveMode, restored, recovered, degraded, cloudSaveFailure, clearCloudSaveFailure, initialize, save } =
+const { game, mode: saveMode, restored, recovered, degraded, conflict, cloudSaveFailure, clearCloudSaveFailure, initialize, save } =
   useGameSave(isCheatEntry(window.location.search))
 const { checking: checkingFollowReward, saving: savingFollowReward, check: checkFollowReward, cancel: cancelFollowReward } = useFollowReward(game, save)
 const rewindError = ref('')
@@ -50,11 +50,12 @@ const checkingSave = computed(() => saveMode.value === 'checking')
 const currentAnnouncement = announcementsByVersion[gameVersion]
 const cloudSaveDiagnostic = computed(() => cloudSaveFailure.value
   ? [`游戏版本：${gameVersion}`, formatCloudSaveFailure(cloudSaveFailure.value)].join('\n') : '')
-const saveLocationLabel = computed(() => saveMode.value === 'cloud'
-  ? '云端 · 自动同步'
-  : saveMode.value === 'local'
-    ? (degraded.value ? '本地 · 云存档读取失败' : '本地')
-    : '检测中')
+const saveLocationLabel = computed(() => {
+  if (saveMode.value === 'cloud') return '云端 · 自动同步'
+  if (saveMode.value !== 'local') return '检测中'
+  if (conflict.value) return '本地 · 云存档已被其他页面更新'
+  return degraded.value ? '本地 · 云存档读取失败' : '本地'
+})
 const searchReport = ref<AutoExploreReport | null>(null)
 const searchLocationId = ref<SurfaceLocationId>(DEFAULT_SURFACE_LOCATION.id)
 const activeRaid = ref<ManualExpeditionSession | null>(null)
@@ -121,6 +122,7 @@ const cloudSaveDiagnosticRef = ref<HTMLTextAreaElement>()
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let cloudSaveFailed = false
 let lastCloudFailureNotice = 0
+let conflictNoticed = false
 let mounted = false
 let lastFocused: HTMLElement | null = null
 let backdropPressed = false
@@ -760,6 +762,15 @@ function flushAutosave() {
   if (typeof result === 'boolean') return
   void result.then(saved => {
     if (!mounted) return
+    if (conflict.value) {
+      // The session already switched to local saves, so one notice is enough.
+      cloudSaveFailed = false
+      if (!conflictNoticed) {
+        conflictNoticed = true
+        notify('云存档已在其他页面更新，本页面改为本地保存。', false)
+      }
+      return
+    }
     cloudSaveFailed = !saved
     if (saved) { lastCloudFailureNotice = 0; return }
     // Keep retrying and keep saying so: a persistent failure must not go quiet

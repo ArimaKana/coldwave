@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createCloudGameStore, formatCloudSaveFailure } from './cloudSave'
+import { createCloudGameStore, formatCloudSaveFailure, parseCloudMarker } from './cloudSave'
 import { createGame, endDay } from './engine'
 import { useFollowReward } from './followReward'
 import { CHEAT_SAVE_KEY, loadGame, SAVE_KEY, serializeSave } from './persistence'
@@ -179,7 +179,7 @@ describe('Toy game saves', () => {
     expect(await session.initialize()).toBe(false)
     expect(session.cloudSaveFailure.value).toMatchObject({
       operation: 'load', errorMessage: '云存档数据不完整。', format: 'gzip', rawBytes: null,
-      chunks: Number(items[SAVE_KEY]!.split(':')[1]),
+      chunks: parseCloudMarker(items[SAVE_KEY]!)!.count,
     })
   })
 
@@ -303,5 +303,43 @@ describe('Toy game saves', () => {
     expect(session.cloudSaveFailure.value).toMatchObject({ operation: 'autosave', errorName: 'CloudSaveSizeError', format: 'json' })
     expect(session.cloudSaveFailure.value?.chunks).toBeGreaterThan(63)
     expect(sdk.setCloudStorage).not.toHaveBeenCalled()
+  })
+
+  it('keeps its progress locally and leaves the cloud alone when another page saved in the meantime', async () => {
+    const { open, items, store } = cloudStorage()
+    await store.save(serializeSave(gameAt(10)))
+    const stale = useGameSave(false, open)
+    await stale.initialize()
+    expect(stale.mode.value).toBe('cloud')
+    expect(stale.conflict.value).toBe(false)
+
+    await store.save(serializeSave(gameAt(12)))
+    const marker = items[SAVE_KEY]
+    stale.game.day = 11
+    expect(await stale.save()).toBe(false)
+    expect(stale.conflict.value).toBe(true)
+    expect(stale.mode.value).toBe('local')
+    expect(stale.cloudSaveFailure.value).toMatchObject({ operation: 'autosave', errorName: 'CloudSaveConflictError' })
+    expect(items[SAVE_KEY]).toBe(marker)
+    expect((await store.load())?.day).toBe(12)
+    expect(loadGame().state.day).toBe(11)
+
+    stale.game.day = 13
+    expect(stale.save()).toBe(true)
+    expect(loadGame().state.day).toBe(13)
+    expect((await store.load())?.day).toBe(12)
+  })
+
+  it('does not report a conflict while only this session writes to the cloud', async () => {
+    const { open, store } = cloudStorage()
+    const session = useGameSave(false, open)
+    await session.initialize()
+    session.game.started = true
+    expect(await session.save()).toBe(true)
+    session.game.day = 2
+    expect(await session.save()).toBe(true)
+    expect(session.conflict.value).toBe(false)
+    expect(session.mode.value).toBe('cloud')
+    expect((await store.load())?.day).toBe(2)
   })
 })

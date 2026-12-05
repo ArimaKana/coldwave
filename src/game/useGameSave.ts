@@ -1,6 +1,6 @@
 import { reactive, ref } from 'vue'
 import { getToyCloudStorage } from '../platform/toy'
-import { createCloudGameStore, describeCloudSaveError, type CloudSaveFailure, type CloudSaveFailureReporter } from './cloudSave'
+import { CloudSaveConflictError, createCloudGameStore, describeCloudSaveError, type CloudSaveFailure, type CloudSaveFailureReporter } from './cloudSave'
 import { readCloudSaveFailure, writeCloudSaveFailure } from './cloudDiagnostics'
 import { createGame } from './engine'
 import { createGameSaver, loadGame, readLocalSave, serializeSave } from './persistence'
@@ -21,6 +21,8 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
   const cloudSaveFailure = ref<CloudSaveFailure | null>(readCloudSaveFailure())
   // True when this session fell back to local saves after the cloud failed to open or read.
   const degraded = ref(false)
+  // True when another page updated the cloud save and this session stopped writing to it.
+  const conflict = ref(false)
   let cloud: ReturnType<typeof createCloudGameStore> | undefined
   let saveLocal: (() => boolean) | undefined
   let savedProgress = ''
@@ -91,12 +93,24 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
   }
 
   function saveCloud(store: ReturnType<typeof createCloudGameStore>): Promise<boolean> {
+    if (mode.value !== 'cloud') return Promise.resolve(saveLocal?.() ?? false)
     const progress = gameProgress(game)
     if (progress === savedProgress) return Promise.resolve(true)
     writing = store.save(serializeSave(game)).then(() => {
       savedProgress = progress
       return true
-    }, () => false).finally(() => { writing = undefined })
+    }, error => {
+      if (error instanceof CloudSaveConflictError) {
+        // Another page owns the cloud slot now. Keep this page's progress in
+        // local storage instead of overwriting the newer save.
+        conflict.value = true
+        const keep = createGameSaver(game)
+        saveLocal = keep
+        mode.value = 'local'
+        keep()
+      }
+      return false
+    }).finally(() => { writing = undefined })
     return writing
   }
 
@@ -114,5 +128,5 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
     return nextWrite
   }
 
-  return { game, mode, restored, recovered, degraded, cloudSaveFailure, clearCloudSaveFailure, initialize, save }
+  return { game, mode, restored, recovered, degraded, conflict, cloudSaveFailure, clearCloudSaveFailure, initialize, save }
 }

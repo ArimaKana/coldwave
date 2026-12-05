@@ -2,7 +2,7 @@ import { BoundingBox } from '@galacean/engine-math'
 import * as Model from './model'
 import { GRID_DEPTH, GRID_WIDTH } from '../game/catalog'
 import { footprint } from '../game/engine'
-import { buildingsOnFloor, floorOf, roomsOnFloor, withFloor } from '../game/layout'
+import { buildingsOnFloor, floorOf, removedWallsOnFloor, roomsOnFloor, withFloor } from '../game/layout'
 import { createNavigation, tileKey } from '../game/navigation'
 import { petCoatFor } from '../game/petAppearance'
 import { PET_DEFS, petFloor, petHomeBuilding, petsInShelter } from '../game/pets'
@@ -116,7 +116,7 @@ export function createShelterPets(initial: GameState, initialFloor = 1) {
     activeFloor = Math.max(1, Math.min(next.floors, Math.floor(floor)))
     const floorRooms = roomsOnFloor(next, activeFloor)
     const floorBuildings = buildingsOnFloor(next, activeFloor)
-    const nextLayout = JSON.stringify([activeFloor, floorRooms, floorBuildings.map(b => [b.uid, b.kind, b.x, b.z, furnitureRotation(b)])])
+    const nextLayout = JSON.stringify([activeFloor, floorRooms, removedWallsOnFloor(next, activeFloor), floorBuildings.map(b => [b.uid, b.kind, b.x, b.z, furnitureRotation(b)])])
     const layoutChanged = layout !== nextLayout
     layout = nextLayout
     if (layoutChanged) navigation = createNavigation(next, activeFloor)

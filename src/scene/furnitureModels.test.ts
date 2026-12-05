@@ -1,5 +1,6 @@
 import { BoundsFrame, box, Group, Mesh, Ray, Unlit, Vector3 } from './model'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { roomWallKey } from '../game/layout'
 import type { Building } from '../game/types'
 import { createFurnitureHighlight } from './furnitureHighlight'
 import { FurnitureModels } from './furnitureModels'
@@ -69,6 +70,21 @@ describe('placed furniture models', () => {
     finishBuild(furniture.syncSteps([], powered))
     expect(furniture.children).toHaveLength(0)
     expect(models.disposeGroup).toHaveBeenCalledTimes(7)
+  })
+
+  it('turns retained corner furniture to the remaining wall when its mount is removed', () => {
+    const furniture = new FurnitureModels()
+    const painting = { ...item('painting', 'painting'), x: 8, z: 7 }
+    const layout = { removedWalls: [roomWallKey({ x: 0, z: 0, floor: 2 }, 'east')] }
+    finishBuild(furniture.syncSteps([painting], powered, layout))
+    const model = furniture.modelFor(painting.uid)!
+    expect(model.rotation.y).toBe(Math.PI / 2)
+
+    layout.removedWalls.push(roomWallKey({ x: 0, z: 0 }, 'east'))
+    expect(finishBuild(furniture.syncSteps([painting], powered, layout))).toBe(false)
+    expect(furniture.modelFor(painting.uid)).toBe(model)
+    expect(model.rotation.y).toBe(Math.PI)
+    finishBuild(furniture.syncSteps([], powered, layout))
   })
 
   it('filters picking by current placement, visibility and parent transform', () => {

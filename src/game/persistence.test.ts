@@ -1,8 +1,40 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createGame, expandShelter } from './engine'
-import { plotVisibility } from './layout'
-import { CHEAT_SAVE_KEY, createGameSaver, loadGame, SAVE_KEY, saveGame } from './persistence'
+import { createGame, endDay, expandShelter, placeBuilding, removeRoomWall, resolveEvent } from './engine'
+import { plotVisibility, roomWallKey } from './layout'
+import { CHEAT_SAVE_KEY, createGameSaver, loadGame, parseSave, SAVE_KEY, saveGame, serializeSave } from './persistence'
 import { loadTutorialProgress, saveTutorialProgress } from './tutorial'
+
+describe('saved shared walls', () => {
+  it('loads legacy layouts with doors and round-trips removed walls and furniture across the old seam', () => {
+    const state = createGame(true)
+    const origin = state.rooms[0]!
+    expect(expandShelter(state, 'east').ok).toBe(true)
+    expect(parseSave(JSON.stringify({ ...state, removedWalls: undefined }))).toEqual(state)
+
+    expect(endDay(state).ok).toBe(true)
+    expect(resolveEvent(state, 1).ok).toBe(true)
+    expect(removeRoomWall(state, origin, 'east').ok).toBe(true)
+    expect(placeBuilding(state, 'table', { x: 7, z: 3 }, 0).ok).toBe(true)
+    expect(parseSave(serializeSave(state))).toMatchObject({
+      removedWalls: state.removedWalls, buildings: state.buildings, previousDay: { removedWalls: [] },
+    })
+    expect(endDay(state).ok).toBe(true)
+    expect(parseSave(serializeSave(state))).toMatchObject({ previousDay: { removedWalls: state.removedWalls, buildings: state.buildings } })
+  })
+
+  it('rejects removed-wall keys for exterior walls, nonexistent floors or duplicates', () => {
+    const state = createGame(true)
+    const origin = state.rooms[0]!
+    expect(expandShelter(state, 'east').ok).toBe(true)
+    for (const removedWalls of [
+      [roomWallKey(origin, 'south')],
+      [roomWallKey({ ...origin, floor: 2 }, 'east')],
+      [roomWallKey(origin, 'east'), roomWallKey({ x: 1, z: 0 }, 'west')],
+    ]) {
+      expect(parseSave(JSON.stringify({ ...state, removedWalls }))).toBeNull()
+    }
+  })
+})
 
 describe('autosave after clearing browser storage', () => {
   let storage: Map<string, string>

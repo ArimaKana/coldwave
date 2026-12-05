@@ -24,7 +24,7 @@ describe('resident navigation snapshots', () => {
       const path = routes.pathTo(tile)
       expect(path).toEqual(findPath(state, state.player, tile))
       expect(routes.distanceTo(tile)).toBe(path.length)
-      expect([state.player, ...path].every((p, i, all) => !i || canCrossWall(all[i - 1]!, p))).toBe(true)
+      expect([state.player, ...path].every((p, i, all) => !i || canCrossWall(state, all[i - 1]!, p))).toBe(true)
     }
     const bed = state.buildings.find(b => b.uid === 'negative-bed')!
     const reserved = interactionTiles(state, bed).slice(0, 1)

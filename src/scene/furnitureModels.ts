@@ -2,9 +2,9 @@ import { BoundingBox } from '@galacean/engine-math'
 import { Bounds, Group, type Ray } from './model'
 import { DEFAULT_FURNITURE_MATERIAL } from '../game/furnitureMaterials'
 import { furnitureRotation } from '../game/rotation'
-import type { Building, FurnitureRotation } from '../game/types'
+import type { Building, FurnitureRotation, GameState } from '../game/types'
 import { buildingModel, disposeGroup } from './models'
-import { positionFurniture } from './placementPreview'
+import { positionFurniture, wallMountSide } from './placementPreview'
 
 interface PlacedModel {
   model: Group
@@ -33,7 +33,7 @@ export class FurnitureModels extends Group {
   }
 
   /** Yield after expensive model work during loading. Return whether the set of model objects changed. */
-  *syncSteps(buildings: Building[], isPowered: (building: Building) => boolean) {
+  *syncSteps(buildings: Building[], isPowered: (building: Building) => boolean, layout?: Pick<GameState, 'removedWalls'>) {
     const present = new Set<string>()
     let modelsChanged = false
     for (const building of buildings) {
@@ -42,10 +42,12 @@ export class FurnitureModels extends Group {
       const powered = isPowered(building)
       const material = building.material ?? DEFAULT_FURNITURE_MATERIAL
       const rotation = furnitureRotation(building)
+      const wallSide = wallMountSide(building, layout)
       const previous = this.placed.get(uid)
       if (previous && previous.model.userData.kind === kind && previous.model.userData.powered === powered && previous.model.userData.material === material) {
-        if (previous.x !== x || previous.z !== z || previous.rotation !== rotation) {
-          positionFurniture(previous.model, building)
+        if (previous.x !== x || previous.z !== z || previous.rotation !== rotation || previous.model.userData.wallSide !== wallSide) {
+          positionFurniture(previous.model, building, wallSide)
+          previous.model.userData.wallSide = wallSide
           Object.assign(previous, { x, z, rotation })
         }
         continue
@@ -53,8 +55,8 @@ export class FurnitureModels extends Group {
 
       const model = buildingModel(kind, powered, material)
       const bounds = new Bounds().setFromObject(model).expandByScalar(.15)
-      positionFurniture(model, building)
-      Object.assign(model.userData, { uid, kind, powered, material })
+      positionFurniture(model, building, wallSide)
+      Object.assign(model.userData, { uid, kind, powered, material, wallSide })
       if (previous) this.release(previous.model)
       this.add(model)
       // Saves and Vue can mutate a building in place. Store its last rendered coordinates by value.

@@ -74,6 +74,7 @@ export interface GameProgress {
   expansion: number
   floors: number
   rooms: Room[]
+  removedWalls: string[]
   roomFinishes: FinishesByRoom
   heating: Heating
   ration: 'normal' | 'reduced'

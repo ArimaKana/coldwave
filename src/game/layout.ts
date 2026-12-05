@@ -22,6 +22,29 @@ export const worldRooms = (): Room[] => Array.from({ length: WORLD_ROOM_CAPACITY
 export const roomAt = (p: Position): Room => withFloor({ x: Math.floor(p.x / GRID_WIDTH), z: Math.floor(p.z / GRID_DEPTH) }, floorOf(p))
 export const hasRoom = (s: Pick<GameState, 'rooms'>, room: Room) => s.rooms.some(r => sameRoom(r, room))
 export const neighbor = (room: Room, direction: Direction): Room => withFloor({ x: room.x + OFFSETS[direction].x, z: room.z + OFFSETS[direction].z }, floorOf(room))
+export const sharedWallSides = (s: Pick<GameState, 'rooms'>, room: Room) => (Object.keys(OFFSETS) as Direction[]).filter(side => hasRoom(s, neighbor(room, side)))
+
+// Key each shared wall once, from its west or north room.
+export function roomWallKey(room: Room, side: Direction): string {
+  if (side === 'west') return roomWallKey(neighbor(room, side), 'east')
+  if (side === 'north') return roomWallKey(neighbor(room, side), 'south')
+  return `${floorOf(room)}:${room.x},${room.z}:${side}`
+}
+
+type WallLayout = Pick<GameState, 'removedWalls'>
+export const removedWallsOnFloor = (s: WallLayout, floor: number) => s.removedWalls.filter(key => key.startsWith(`${floor}:`))
+export const isWallRemoved = (s: WallLayout, room: Room, side: Direction) => s.removedWalls.includes(roomWallKey(room, side))
+
+export function wallSideAt(s: WallLayout, p: Position): Direction | null {
+  const room = roomAt(p)
+  const x = p.x - room.x * GRID_WIDTH, z = p.z - room.z * GRID_DEPTH
+  if (z === 0 && !isWallRemoved(s, room, 'north')) return 'north'
+  if (x === 0 && !isWallRemoved(s, room, 'west')) return 'west'
+  if (z === GRID_DEPTH - 1 && !isWallRemoved(s, room, 'south')) return 'south'
+  if (x === GRID_WIDTH - 1 && !isWallRemoved(s, room, 'east')) return 'east'
+  return null
+}
+
 export const expansionPreview = (s: GameState, direction: Direction, from = s.rooms[0]!) => ({ ...s, expansion: s.expansion + 1, rooms: [...s.rooms, neighbor(from, direction)] })
 export const houseBounds = (s: GameState, floor?: number) => {
   const rooms = floor === undefined ? s.rooms : roomsOnFloor(s, floor)
@@ -54,9 +77,11 @@ function doorwaySide(p: Position): Direction | undefined {
 }
 export const isDoorTile = (p: Position) => doorwaySide(p) !== undefined
 
-export function isOpenDoorTile(s: Pick<GameState, 'rooms'>, p: Position) {
+export function isOpenDoorTile(s: Pick<GameState, 'rooms' | 'removedWalls'>, p: Position) {
   const side = doorwaySide(p)
-  return side !== undefined && hasRoom(s, neighbor(roomAt(p), side))
+  if (!side) return false
+  const room = roomAt(p)
+  return hasRoom(s, neighbor(room, side)) && !isWallRemoved(s, room, side)
 }
 
 // Both tiles on the existing-room side of each wall the excavation will open.
@@ -71,10 +96,14 @@ export function expansionDoorTiles(s: GameState, target: Room): Position[] {
     return [first, second]
   })
 }
-export function canCrossWall(a: Position, b: Position) {
+export function canCrossWall(s: WallLayout, a: Position, b: Position) {
   if (floorOf(a) !== floorOf(b)) return false
-  if (sameRoom(roomAt(a), roomAt(b))) return true
-  return isDoorTile(a) && isDoorTile(b)
+  const room = roomAt(a)
+  if (sameRoom(room, roomAt(b))) return true
+  const dx = b.x - a.x, dz = b.z - a.z
+  if (Math.abs(dx) + Math.abs(dz) !== 1) return false
+  const side = dx === 1 ? 'east' : dx === -1 ? 'west' : dz === 1 ? 'south' : 'north'
+  return isWallRemoved(s, room, side) || (isDoorTile(a) && isDoorTile(b))
 }
 export function roomPorts(r: Room): Position[] {
   const floor = floorOf(r)

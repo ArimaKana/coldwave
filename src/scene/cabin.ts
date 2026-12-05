@@ -1,5 +1,5 @@
 import * as Model from './model'
-import { hasRoom, neighbor, roomsOnFloor } from '../game/layout'
+import { hasRoom, isWallRemoved, neighbor, roomsOnFloor } from '../game/layout'
 import type { Direction, GameState, Room } from '../game/types'
 import { batchStaticMeshes } from './batch'
 import { interiorMaterial, pipe, softBox } from './interior'
@@ -112,7 +112,7 @@ export function* buildCabinSteps(root: Model.Group, state: GameState, floorLevel
     for(const side of ['north','east','south','west'] as Direction[]) {
       const shared=hasRoom(state,neighbor(room,side))
       if(shared) {
-        if(side==='north'||side==='west') continue
+        if(side==='north'||side==='west'||isWallRemoved(state,room,side)) continue
         wall(root,room,side,true,true,finishes,'stub')
       } else {
         wall(root,room,side,false,false,finishes,'full')

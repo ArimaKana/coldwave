@@ -18,11 +18,11 @@ import { PET_DEFS } from '../game/pets'
 
 import { buildHouseSteps, buildFloorGrid } from './house'
 import { outerWallVisible } from './cabin'
-import { buildingsOnFloor, floorOf, hasRoom, neighbor, roomAt, roomsOnFloor, withFloor } from '../game/layout'
+import { buildingsOnFloor, floorOf, hasRoom, neighbor, removedWallsOnFloor, roomAt, roomsOnFloor, withFloor } from '../game/layout'
 import { weatherForDay, type Weather } from '../game/weather'
 import { PointerGesture } from './pointerGesture'
 import { TouchPlacement, type PlacementPhase } from './touchPlacement'
-import { createPlacementPreview, wallMountSide } from './placementPreview'
+import { createPlacementPreview } from './placementPreview'
 import { FurnitureModels } from './furnitureModels'
 import { hitExpansionMarker } from './expansionHit'
 import { buildLandscape, createLandscape, WORLD_CENTER, WORLD_DIAGONAL, type SceneLayer } from './landscape'
@@ -284,10 +284,9 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
     cleanup.push(() => { hoverHighlight.dispose(); selectionHighlight.dispose() })
     function updateWallDecorVisibility(offsetX: number, offsetZ: number) {
       for (const building of current.buildings) {
-        const side = wallMountSide(building)
-        if (!side) continue
         const model = furniture.modelFor(building.uid)
-        if (!model || model === hiddenOriginal) continue
+        const side = model?.userData.wallSide as Direction | null | undefined
+        if (!model || !side || model === hiddenOriginal) continue
         const isOuter = !hasRoom(current, neighbor(roomAt(building), side))
         const visible = !isOuter || outerWallVisible(side, 'full', offsetX, offsetZ) || building.uid === selectedUid
         if (visible !== model.visible) model.visible = visible
@@ -390,6 +389,7 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
     }
 
     let builtSize = JSON.stringify([activeFloor, roomsOnFloor(state, activeFloor)])
+    let builtWalls = JSON.stringify(removedWallsOnFloor(state, activeFloor))
     let cabinFinishes = await buildInSlices(buildHouseSteps(house, state, activeFloor), signal)
     const grid = new Model.Group()
     grid.add(buildFloorGrid(state, activeFloor))
@@ -497,24 +497,28 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
       const floorRooms = roomsOnFloor(next, activeFloor)
       const floorBuildings = buildingsOnFloor(next, activeFloor)
       const nextSize = JSON.stringify([activeFloor, floorRooms])
+      const nextWalls = JSON.stringify(removedWallsOnFloor(next, activeFloor))
       const nextWinter = isWinter(next)
       const nextWeather = weatherForDay(next.day)
       const rebuild = builtSize !== nextSize || winter !== nextWinter
       const atmosphereChanged = winter !== nextWinter || weather !== nextWeather
       winter = nextWinter
       weather = nextWeather
-      if (rebuild) {
-        builtSize = nextSize
+      if (rebuild || builtWalls !== nextWalls) {
+        builtWalls = nextWalls
         disposeGroup(house)
         house.clear()
         cabinFinishes = yield* buildHouseSteps(house, next, activeFloor)
+      }
+      if (rebuild) {
+        builtSize = nextSize
         disposeGroup(grid, true)
         grid.clear()
         grid.add(buildFloorGrid(next, activeFloor))
         yield* basementLandscapeSteps()
       }
       if (atmosphereChanged) updateAtmosphere()
-      const modelsChanged = yield* furniture.syncSteps(floorBuildings, buildingPowered)
+      const modelsChanged = yield* furniture.syncSteps(floorBuildings, buildingPowered, next)
       if (modelsChanged) {
         runningRotors.length = 0
         aquariums.length = 0
@@ -556,7 +560,7 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
         ghostMaterial.depthTest = !placement.tile || valid
         renderer.refresh(ghostMaterial)
         ghost.renderOrder = placement.tile ? 7 : 0
-        if (placement.tile) { preview.show(selection.kind, tile, selection.rotation, valid); renderer.refresh(preview.tint) }
+        if (placement.tile) { preview.show(selection.kind, tile, selection.rotation, valid, current); renderer.refresh(preview.tint) }
         callbacks.hover(tile, valid)
       } else {
         callbacks.hover(null, false)

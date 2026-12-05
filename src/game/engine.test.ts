@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { buyResource, canPlace, choiceDisabled, countBuilding, createGame, endDay, expansionDoorCheck, expandShelter, findPath, fuelNeed, houseArea, indoorTemp, isWinter, moveBuilding, occupied, placeBuilding, resolveEvent, rest, storageCapacity, storageUsed, upgradeInsulation } from './engine'
-import { canCrossWall, expansionPlots, hasRoom, inWorld, plotVisibility, roomAt, roomPorts, worldRooms } from './layout'
+import { buyResource, canPlace, choiceDisabled, countBuilding, createGame, digFloor, endDay, expansionDoorCheck, expandShelter, findPath, fuelNeed, houseArea, indoorTemp, isWinter, moveBuilding, occupied, placeBuilding, removeRoomWall, resolveEvent, rest, roomWallRemovalCheck, storageCapacity, storageUsed, upgradeInsulation } from './engine'
+import { canCrossWall, expansionPlots, hasRoom, inWorld, plotVisibility, roomAt, roomPorts, wallSideAt, worldRooms } from './layout'
+import { createNavigation } from './navigation'
 import { parseSave } from './persistence'
 import { buildWinterEvent } from './winterEvents'
 import type { BuildingKind, GameState } from './types'
@@ -137,8 +138,70 @@ describe('modular shelter construction', () => {
     const crossings = path.slice(1).filter((p, i) => roomAt(p).x !== roomAt(path[i]!).x)
     expect(crossings).toHaveLength(1)
     expect([3, 4]).toContain(crossings[0]!.z)
-    expect(canCrossWall({ x: 7, z: 2 }, { x: 8, z: 2 })).toBe(false)
-    expect(canCrossWall({ x: 7, z: 3 }, { x: 8, z: 3 })).toBe(true)
+    expect(canCrossWall(s, { x: 7, z: 2 }, { x: 8, z: 2 })).toBe(false)
+    expect(canCrossWall(s, { x: 7, z: 3 }, { x: 8, z: 3 })).toBe(true)
+  })
+
+  it('permanently opens a shared wall from either room and frees its doorway and boundary tiles', () => {
+    const s = createGame(true)
+    const main = s.rooms[0]!, east = { x: 1, z: 0 }
+    expect(expandShelter(s, 'east').ok).toBe(true)
+    expect(expandShelter(s, 'south').ok).toBe(true)
+    const start = { x: 7, z: 2 }, end = { x: 8, z: 2 }, doorway = { x: 7, z: 3 }
+    expect(canPlace(s, 'stove', doorway, 0).message).toContain('门口')
+    expect(canPlace(s, 'table', doorway, 0).message).toContain('墙体')
+    expect(findPath(s, start, end).length).toBeGreaterThan(1)
+
+    expect(removeRoomWall(s, east, 'west').ok).toBe(true)
+    expect(removeRoomWall(s, main, 'east').ok).toBe(false)
+    expect(removeRoomWall(s, main, 'north').ok).toBe(false)
+    expect(s.removedWalls).toHaveLength(1)
+    expect(findPath(s, start, end)).toEqual([end])
+    expect(createNavigation(s).search(start).pathTo(end)).toEqual([end])
+    expect(createNavigation(s).freeTiles).toContainEqual(doorway)
+
+    expect(placeBuilding(s, 'table', doorway, 0).ok).toBe(true)
+    expect(canPlace(s, 'stove', { x: 8, z: 4 }, 0).message).toContain('已摆放')
+    expect(canPlace(s, 'stove', { x: 3, z: 7 }, 0).message).toContain('门口')
+  })
+
+  it('requires every wall under a furniture footprint to be removed, including at a four-room corner', () => {
+    const s = createGame(true)
+    const main = s.rooms[0]!, east = { x: 1, z: 0 }, south = { x: 0, z: 1 }
+    expect(expandShelter(s, 'east').ok).toBe(true)
+    expect(expandShelter(s, 'south').ok).toBe(true)
+    expect(expandShelter(s, 'south', east).ok).toBe(true)
+    expect(removeRoomWall(s, main, 'east').ok).toBe(true)
+    expect(removeRoomWall(s, main, 'south').ok).toBe(true)
+    expect(removeRoomWall(s, east, 'south').ok).toBe(true)
+    const corner = { x: 7, z: 7 }
+    expect(canPlace(s, 'rug', corner, 0).message).toContain('墙体')
+    expect(removeRoomWall(s, south, 'east').ok).toBe(true)
+    expect(placeBuilding(s, 'rug', corner, 0).ok).toBe(true)
+  })
+
+  it('checks wall decorations on both faces, keeps corner mounts supported and isolates each floor', () => {
+    const s = createGame(true)
+    const upper = s.rooms[0]!, lower = { x: 0, z: 0, floor: 2 }
+    expect(expandShelter(s, 'east', upper).ok).toBe(true)
+    expect(digFloor(s).ok).toBe(true)
+    expect(expandShelter(s, 'east', lower).ok).toBe(true)
+    expect(placeBuilding(s, 'walllamp', { x: 8, z: 2, floor: 2 }, 0).ok).toBe(true)
+    const lamp = s.buildings.at(-1)!
+    const corner = { x: 8, z: 7, floor: 2 }
+    expect(placeBuilding(s, 'painting', corner, 0).ok).toBe(true)
+    expect(wallSideAt(s, corner)).toBe('west')
+    expect(roomWallRemovalCheck(s, lower, 'east').blocker?.uid).toBe(lamp.uid)
+    const before = structuredClone(s)
+    expect(removeRoomWall(s, lower, 'east').ok).toBe(false)
+    expect(s).toEqual(before)
+
+    expect(moveBuilding(s, lamp.uid, { x: 9, z: 0, floor: 2 }, 0).ok).toBe(true)
+    expect(removeRoomWall(s, lower, 'east').ok).toBe(true)
+    expect(wallSideAt(s, corner)).toBe('south')
+    expect(canPlace(s, 'walllamp', { x: 8, z: 2, floor: 2 }, 0).ok).toBe(false)
+    expect(canPlace(s, 'stove', { x: 8, z: 3, floor: 2 }, 0).ok).toBe(true)
+    expect(canPlace(s, 'stove', { x: 8, z: 3 }, 0).message).toContain('门口')
   })
   it('lets furniture occupy an exterior wall until excavation opens its doorway', () => {
     const s = playing()

@@ -1,7 +1,7 @@
 import * as Model from './model'
 import { appearanceFor, characterScale, characterSeed } from '../game/appearance'
 import { footprint } from '../game/engine'
-import { buildingsOnFloor, floorOf, roomsOnFloor, withFloor } from '../game/layout'
+import { buildingsOnFloor, floorOf, removedWallsOnFloor, roomsOnFloor, withFloor } from '../game/layout'
 import { powerStatus } from '../game/power'
 import { furnitureRotation } from '../game/rotation'
 import { furnitureAvailable, isBed, reachableInteraction, sameTile } from '../game/residentActivities'
@@ -45,7 +45,7 @@ export function createResidents(initial: GameState, onPlayerMove: (p: Position) 
     state = next; day = next.day; power = powerStatus(next)
     const floorRooms = roomsOnFloor(next, floor)
     const floorBuildings = buildingsOnFloor(next, floor)
-    const nextLayout = JSON.stringify([floor, floorRooms, floorBuildings.map(b => [b.uid, b.kind, b.x, b.z, furnitureRotation(b)])])
+    const nextLayout = JSON.stringify([floor, floorRooms, removedWallsOnFloor(next, floor), floorBuildings.map(b => [b.uid, b.kind, b.x, b.z, furnitureRotation(b)])])
     const changed = layout !== nextLayout; layout = nextLayout
     if (changed) navigation = createNavigation(next, floor)
     const ids = ['player', ...next.survivors.map(p => p.id)]

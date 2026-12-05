@@ -1,6 +1,6 @@
 import { BUILDINGS, emptyEquipment, EQUIPMENT_DEFS, GRID_DEPTH, GRID_WIDTH, MAX_BASEMENT_FLOORS, starterFurniture, WORLD_ROOM_CAPACITY } from './catalog'
 import { canPlace, capacity, createGame, dailyActions, houseBounds, occupied } from './engine'
-import { expansionPlots, floorOf, hasRoom, inWorld, neighbor, roomAt, roomKey, roomsOnFloor, sameRoom, withFloor } from './layout'
+import { expansionPlots, floorOf, hasRoom, inWorld, neighbor, roomAt, roomKey, roomWallKey, roomsOnFloor, sameRoom, sharedWallSides, withFloor } from './layout'
 import type { Building, Direction, GameProgress, GameState, Position, Room } from './types'
 import { generateAppearance, PLAYER_SKIN, validAppearance } from './appearance'
 import { POWER_PLANT_VISITS_REQUIRED } from './power'
@@ -27,7 +27,7 @@ const withoutLegacyStats = (text: string) => text
 
 // Inside a checkpoint, omit identical lists and reference unchanged entries by
 // their index in the live save. Long journals and shelters must fit Toy's quota.
-const checkpointLists = ['buildings', 'rooms', 'survivors', 'pets', 'logs'] as const
+const checkpointLists = ['buildings', 'rooms', 'removedWalls', 'survivors', 'pets', 'logs'] as const
 
 export function serializeSave(state: GameState): string {
   const checkpoint = state.previousDay
@@ -120,6 +120,8 @@ function validateState(s: GameState): GameState | null {
     if (!Number.isInteger(s.floors) || !finite(s.floors, 1, MAX_SAVED_BASEMENT_FLOORS)) return null
     s.expansion ??= 0
     if (!Number.isInteger(s.expansion) || !finite(s.expansion, 0, (WORLD_ROOM_CAPACITY - 1) * s.floors)) return null
+    if (s.removedWalls === undefined) s.removedWalls = []
+    if (!Array.isArray(s.removedWalls)) return null
     const worldVersion: unknown = s.worldVersion
     if (worldVersion !== undefined && worldVersion !== 1 && worldVersion !== 2) return null
     if (!Array.isArray(s.rooms)) {
@@ -188,6 +190,10 @@ function validateState(s: GameState): GameState | null {
       }
     }
     if (!s.rooms.every(inWorld)) return null
+    if (s.removedWalls.length) {
+      const sharedWalls = new Set(s.rooms.flatMap(room => sharedWallSides(s, room).map(side => roomWallKey(room, side))))
+      if (new Set(s.removedWalls).size !== s.removedWalls.length || s.removedWalls.some(key => !sharedWalls.has(key))) return null
+    }
     // The entire 5×5 board fits at its original coordinates, including its northern edge at z = -4.
     s.worldVersion = 2
     const boundsByFloor = new Map(Array.from({ length: s.floors }, (_, i) => [i + 1, houseBounds(s, i + 1)] as const))

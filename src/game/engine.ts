@@ -18,7 +18,7 @@ import { PET_DEFS, petHomeBuilding } from './pets'
 import type { SurfaceLocationId } from './extraction'
 
 import { createNavigation } from './navigation'
-import { buildingsOnFloor, canCrossWall, expansionDoorTiles, expansionPreview, floorOf, hasRoom, houseArea, inWorld, isOpenDoorTile, neighbor, roomAt, roomKey, roomPorts, roomsOnFloor, sameRoom, withFloor } from './layout'
+import { buildingsOnFloor, canCrossWall, expansionDoorTiles, expansionPreview, floorOf, hasRoom, houseArea, inWorld, isOpenDoorTile, isWallRemoved, neighbor, roomAt, roomKey, roomPorts, roomWallKey, roomsOnFloor, sameRoom, sharedWallSides, wallSideAt, withFloor } from './layout'
 export { houseBounds, houseWidth, houseDepth, houseArea, entrance, expansionPreview } from './layout'
 
 const ok = (message: string): ActionResult => ({ ok: true, message })
@@ -78,7 +78,7 @@ export function createGame(cheatMode = false, seed = 73622): GameState {
     readAnnouncementVersions: [],
     resources: { food: 14, water: 18, fuel: 12, materials: 24, medicine: 3 },
     equipment: emptyEquipment(),
-    roomFinishes: {},
+    removedWalls: [], roomFinishes: {},
     health: 100, actions: BASE_DAILY_ACTIONS, insulation: 0, floorHeating: false, powerPlantVisits: 0, powerPlantOnline: false, expansion: 0, floors: 1, rooms: [{ x: 0, z: 0 }], heating: 'normal', ration: 'normal',
     buildings: [
       { uid: 'initial-stove', kind: 'stove', x: 0, z: 0, rotated: false },
@@ -215,7 +215,7 @@ function flood(s: GameState, start: Position) {
     const p = queue[i]!
     for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
       const next = withFloor({ x: p.x + dx!, z: p.z + dz! }, floor), key = `${next.x},${next.z}`
-      if (!parents.has(key) && !occupied(s, next.x, next.z, undefined, floor) && canCrossWall(p, next)) {
+      if (!parents.has(key) && !occupied(s, next.x, next.z, undefined, floor) && canCrossWall(s, p, next)) {
         parents.set(key, p)
         queue.push(next)
       }
@@ -264,10 +264,14 @@ export function canPlace(s: GameState, kind: BuildingKind, position: Position, r
   if (movingUid && !existing) return fail('这件家具已不存在。')
   const orientation = rotationState(rotation)
   const size = footprint({ kind, ...orientation })
-  const localX = ((position.x % 8) + 8) % 8, localZ = ((position.z % 8) + 8) % 8
-  if (def.layer === 'wall' && localX !== 0 && localX !== 7 && localZ !== 0 && localZ !== 7) return fail('这件装饰需要放在房间沿墙的地格。')
+  if (def.layer === 'wall' && !wallSideAt(s, position)) return fail('这件装饰需要放在有墙的地格。')
   const placed = withFloor({ x: position.x, z: position.z }, floor)
-  if (!sameRoom(roomAt(placed), roomAt(withFloor({ x: position.x + size.width - 1, z: position.z + size.depth - 1 }, floor)))) return fail('设施不能穿过房间墙体。')
+  const firstRoom = roomAt(placed)
+  const lastRoom = roomAt(withFloor({ x: position.x + size.width - 1, z: position.z + size.depth - 1 }, floor))
+  for (let z = firstRoom.z; z <= lastRoom.z; z++) for (let x = firstRoom.x; x <= lastRoom.x; x++) {
+    const room = withFloor({ x, z }, floor)
+    if ((x < lastRoom.x && !isWallRemoved(s, room, 'east')) || (z < lastRoom.z && !isWallRemoved(s, room, 'south'))) return fail('设施不能穿过房间墙体。')
+  }
   for (let x = position.x; x < position.x + size.width; x++) {
     for (let z = position.z; z < position.z + size.depth; z++) {
       const tile = withFloor({ x, z }, floor)
@@ -431,6 +435,26 @@ export function changeRoomFinishColor(s: GameState, room: Room, surface: RoomSur
   if (isDefaultRoomFinishes(next)) delete s.roomFinishes[key]
   else s.roomFinishes[key] = next
   return ok(normalized ? `已更换${label}颜色` : `已恢复${label}默认原色`)
+}
+
+export function roomWallRemovalCheck(s: GameState, room: Room, side: Direction): { message: string; blocker?: Building } {
+  if (!hasRoom(s, room) || !sharedWallSides(s, room).includes(side)) return { message: '只能打通相邻房间之间的隔墙。' }
+  if (isWallRemoved(s, room, side)) return { message: '这面隔墙已打通。' }
+  const layout = { removedWalls: [...s.removedWalls, roomWallKey(room, side)] }
+  const blocker = buildingsOnFloor(s, floorOf(room)).find(b => BUILDINGS.find(def => def.id === b.kind)?.layer === 'wall' && !wallSideAt(layout, b))
+  if (!blocker) return { message: '' }
+  const name = BUILDINGS.find(def => def.id === blocker.kind)!.name
+  return { message: `请先移开墙上的${name}，再打通隔墙。`, blocker }
+}
+
+export function removeRoomWall(s: GameState, room: Room, side: Direction): ActionResult {
+  const blocked = actionGuard(s)
+  if (blocked) return blocked
+  const { message } = roomWallRemovalCheck(s, room, side)
+  if (message) return fail(message)
+  s.removedWalls.push(roomWallKey(room, side))
+  log(s, `地下${floorOf(room)}层的一面隔墙已打通。`, 'good')
+  return ok('隔墙已打通，原门口可摆放家具。')
 }
 
 export function installFloorHeating(s: GameState): ActionResult {

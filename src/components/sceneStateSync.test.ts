@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isProxy, nextTick, reactive, shallowRef, toRaw } from 'vue'
 import { createGame } from '../game/engine'
 import { generateAppearance } from '../game/appearance'
+import { roomWallKey } from '../game/layout'
 import type { GameState } from '../game/types'
 import { watchSceneState } from './sceneStateSync'
 
@@ -57,6 +58,7 @@ describe('scene state subscriptions', () => {
       () => { game.value.powerPlantOnline = true },
       () => { game.value.day = 8 },
       () => { game.value.rooms.push({ x: -1, z: 0 }) },
+      () => { game.value.removedWalls.push(roomWallKey({ x: -1, z: 0 }, 'east')) },
       () => { game.value.buildings[0]!.x = -3 },
       () => { game.value.buildings[0]!.rotation = 1 },
       () => { game.value.buildings[0]!.enabled = false },

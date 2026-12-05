@@ -20,7 +20,7 @@ import type { DragMode } from './scene/view'
 import TutorialGuide from './components/TutorialGuide.vue'
 import { appearanceFor } from './game/appearance'
 import { BUILDINGS, FLOOR_HEATING, EQUIPMENT_DEFS, FURNITURE_CATEGORIES, GRID_DEPTH, GRID_WIDTH, MAX_BASEMENT_FLOORS, WORLD_ROOM_CAPACITY, PROFESSIONS, RESOURCE_DEFS } from './game/catalog'
-import { BASE_DAILY_ACTIONS, RESIDENTS_PER_ACTION, toggleAppliance, moveBuilding, rotateBuilding, recycleBuilding, recyclingIssue, recyclingValue, recycleResource, buyEquipment, buyResource, canPlace, capacity, changeFurnitureMaterial, changeRoomFinish, changeRoomFinishColor, choiceDisabled, countBuilding, createGame, dailyActions, dailyFood, dailyWater, digFloor, endDay, expansionCost, expansionDoorCheck, expandShelter, floorDigCost, freshSeed, fuelNeed, heal, indoorTemp, insulationCost, floorHeatingCost, installFloorHeating, isWinter, itemPrice, outdoorTemp, placeBuilding, population, previewDay, resolveEvent, rest, storageCapacity, storageUsed, upgradeInsulation, winterDay, workShift } from './game/engine'
+import { BASE_DAILY_ACTIONS, RESIDENTS_PER_ACTION, toggleAppliance, moveBuilding, rotateBuilding, recycleBuilding, recyclingIssue, recyclingValue, recycleResource, buyEquipment, buyResource, canPlace, capacity, changeFurnitureMaterial, changeRoomFinish, changeRoomFinishColor, choiceDisabled, countBuilding, createGame, dailyActions, dailyFood, dailyWater, digFloor, endDay, expansionCost, expansionDoorCheck, expandShelter, floorDigCost, freshSeed, fuelNeed, heal, indoorTemp, insulationCost, floorHeatingCost, installFloorHeating, isWinter, itemPrice, outdoorTemp, placeBuilding, population, previewDay, removeRoomWall, resolveEvent, rest, roomWallRemovalCheck, storageCapacity, storageUsed, upgradeInsulation, winterDay, workShift } from './game/engine'
 import type { RoomSurface } from './game/roomFinishes'
 import { DEFAULT_FURNITURE_MATERIAL, furnitureMaterialsFor } from './game/furnitureMaterials'
 import { availableActions, availableCredits, availableResource, constructionCost, isCheatEntry } from './game/cheats'
@@ -35,7 +35,7 @@ import { expansionPlots, floorOf, roomAt, roomsOnFloor, sameRoom, withFloor } fr
 import { WEATHER, weatherForDay } from './game/weather'
 import { GENERATOR_WATTS, POWER_REASON, powerStatus } from './game/power'
 import { FINAL_UNLOCK_DAY, FURNITURE_MILESTONES, furnitureUnlockNote, isFurnitureUnlocked, nextFurnitureMilestone, survivedWinterDays, type BuildCatalogId } from './game/progression'
-import type { ActionResult, BuildingKind, FurnitureCategory, FurnitureRotation, InventoryItem, Pet, PetInteraction, Position, Room, Tab } from './game/types'
+import type { ActionResult, BuildingKind, Direction, FurnitureCategory, FurnitureRotation, InventoryItem, Pet, PetInteraction, Position, Room, Tab } from './game/types'
 import { buyPetTerrarium, findAutoPlacement, interactWithPet, PET_DEFS, petFacilityDef, petFacilityStatus, petFloor } from './game/pets'
 import { furnitureRotation, nextRotation } from './game/rotation'
 import { autoExplore, beginManualExpedition, DEFAULT_SURFACE_LOCATION, EXTRACTION_DURATION, MAX_CARRIED_MAGAZINES, downRaidCompanion, restartPowerPlant, settleManualExpedition, surfaceLocation, SURFACE_LOCATIONS, type AutoExploreReport, type ManualExpeditionSession, type RaidLoadout, type RaidResult, type RaidSettlement, type SurfaceLocationId, type SurfaceRegionAction, type SurfaceRegionMarker } from './game/extraction'
@@ -61,7 +61,7 @@ const raidCompanion = computed(() => game.survivors.find(person => person.id ===
 const tutorialProgress = ref<TutorialProgress>(null)
 const graphicsQuality = ref(loadGraphicsQuality())
 type PetDiscoveryReturn = 'expedition' | 'raidReport'
-type Dialog = Exclude<Tab, 'build'> | 'actions' | 'work' | PetDiscoveryReturn | 'petDiscovery' | 'settings' | 'advance' | 'expand' | 'digFloor' | 'restart' | 'report' | 'recycle' | 'resourceRecycle' | 'milestones' | 'followReward' | 'qualityCheck' | 'qualityPrompt' | 'announcement'
+type Dialog = Exclude<Tab, 'build'> | 'actions' | 'work' | PetDiscoveryReturn | 'petDiscovery' | 'settings' | 'advance' | 'expand' | 'digFloor' | 'removeWall' | 'restart' | 'report' | 'recycle' | 'resourceRecycle' | 'milestones' | 'followReward' | 'qualityCheck' | 'qualityPrompt' | 'announcement'
 const dialog = ref<Dialog | null>(shouldCheckPhoneQuality(graphicsQuality.value) ? 'qualityCheck' : null)
 const discoveringPet = computed(() => dialog.value === 'petDiscovery')
 const shopTabs = [
@@ -76,6 +76,8 @@ const portraits = ref<Record<string, string>>({})
 const residents = computed(() => [{ id: 'player', name: '你', role: '重生者', effect: '', appearance: appearanceFor(game, 'player') },
   ...game.survivors.map(p => ({ id: p.id, name: p.name, role: PROFESSIONS[p.profession].name, effect: PROFESSIONS[p.profession].effect, appearance: appearanceFor(game, p.id) }))])
 const expansionTarget = ref<Room | null>(null)
+const wallTarget = ref<{ room: Room; side: Direction } | null>(null)
+const wallRemoval = computed(() => wallTarget.value ? roomWallRemovalCheck(game, wallTarget.value.room, wallTarget.value.side) : undefined)
 const buildCatalogOpen = ref(false)
 const decorating = ref(false)
 const buildOpen = computed(() => buildCatalogOpen.value || !!selection.value)
@@ -594,6 +596,23 @@ function openFinishes() {
   selectedInspection.value = null
   decorating.value = true
 }
+function openWallRemoval(room: Room, side: Direction) {
+  wallTarget.value = { room: { ...room }, side }
+  dialog.value = 'removeWall'
+}
+function confirmWallRemoval() {
+  if (!wallTarget.value || wallRemoval.value?.message) return
+  const result = removeRoomWall(game, wallTarget.value.room, wallTarget.value.side)
+  act(result)
+  if (result.ok) dialog.value = null
+}
+function moveWallBlocker() {
+  const blocker = wallRemoval.value?.blocker
+  if (!blocker) return
+  closeBuild()
+  focusRoom(roomAt(blocker))
+  beginMoveBuilding(blocker.uid)
+}
 function applyRoomFinishColor(room: Room, surface: RoomSurface, color: string | null, silent = false) {
   const result = changeRoomFinishColor(game, room, surface, color)
   if (!silent || !result.ok) act(result)
@@ -772,11 +791,12 @@ watch(() => !checkingSave.value && !waitingForQuality.value, ready => {
 watch(() => [modalOpen.value, dialog.value, game.event?.id, saveMode.value, savingFollowReward.value] as const, async ([open, currentDialog], previous) => {
   backdropPressed = false
   if (currentDialog !== 'expand') expansionTarget.value = null
+  if (currentDialog !== 'removeWall') wallTarget.value = null
   if (currentDialog !== 'resourceRecycle') recyclingResource.value = null
   if (open) {
     if (currentDialog !== 'recycle') selectedInspection.value = null
     selectedPetId.value = null
-    closeBuild()
+    if (currentDialog !== 'removeWall') closeBuild()
     if (!previous?.[0]) lastFocused = document.activeElement as HTMLElement
     await nextTick()
     if (modalRef.value && (currentDialog === 'petDiscovery' || previous?.[1] === 'petDiscovery')) modalRef.value.scrollTop = 0
@@ -871,8 +891,8 @@ onBeforeUnmount(() => {
         <button v-if="!touchPlacing" class="icon-button" aria-label="旋转设施" :title="buildDef.layer === 'wall' ? '壁挂家具自动朝向室内' : '旋转 90°（R）'" :disabled="buildDef.layer === 'wall'" @click="rotateFurniture"><GameIcon name="rotate" :size="18" /></button>
         <button class="icon-button" aria-label="取消放置" title="取消放置 Esc" @click="cancelPlacement"><GameIcon name="close" :size="18" /></button>
       </div>
-      <RoomFinishes v-if="buildCatalogOpen && decorating" :rooms="game.rooms" :finishes="game.roomFinishes" :floors="game.floors" :active-floor="activeFloor"
-        @focus="focusRoom" @apply="(room, id) => act(changeRoomFinish(game, room, id))" @apply-color="applyRoomFinishColor" @back="decorating = false" @close="closeBuild" />
+      <RoomFinishes v-if="buildCatalogOpen && decorating" :rooms="game.rooms" :finishes="game.roomFinishes" :removed-walls="game.removedWalls" :floors="game.floors" :active-floor="activeFloor"
+        @focus="focusRoom" @apply="(room, id) => act(changeRoomFinish(game, room, id))" @apply-color="applyRoomFinishColor" @remove-wall="openWallRemoval" @back="decorating = false" @close="closeBuild" />
       <section v-else-if="buildCatalogOpen" id="build-catalog" class="build-tray" :class="{ placing: !!selection, 'touch-placing': touchPlacing }" aria-label="建造目录" @pointerdown.stop @pointerup.stop @click.stop>
         <header class="build-tray-head">
           <div><strong>{{ buildDef ? buildDef.name : '建造' }}<span v-if="buildDef && buildDef.layer !== 'wall'"> · {{ rotation * 90 }}°</span></strong><small aria-live="polite" :class="{ danger: placementIssue }">{{ placementHint }}</small></div>
@@ -1237,6 +1257,18 @@ onBeforeUnmount(() => {
         <div class="advance-summary"><div><span>返还回响</span><strong>+{{ refund.credits }}</strong></div><div><span>返还建材</span><strong>+{{ refund.materials }}</strong></div></div>
         <p v-if="recycleIssue" class="danger">{{ recycleIssue }}</p>
         <div class="modal-actions"><button class="secondary-button" @click="dialog = null">保留家具</button><button class="primary-button" :disabled="!!recycleIssue" @click="confirmRecycling">确认回收</button></div>
+      </template>
+
+      <template v-else-if="dialog === 'removeWall'">
+        <button class="modal-close icon-button" aria-label="关闭打通隔墙确认" @click="dialog = null"><GameIcon name="close" /></button>
+        <h2 id="modal-title">打通这面隔墙？</h2>
+        <p id="wall-removal-note" class="modal-story small">隔墙将永久拆除。原门口可以摆放家具，家具也可以跨过原来的墙线。</p>
+        <p v-if="wallRemoval?.message" class="modal-story small danger" role="alert">{{ wallRemoval.message }}</p>
+        <div class="modal-actions">
+          <button class="secondary-button" @click="dialog = null">取消</button>
+          <button v-if="wallRemoval?.blocker" class="primary-button" @click="moveWallBlocker">移开壁挂家具</button>
+          <button v-else class="primary-button" :disabled="!wallRemoval || !!wallRemoval.message" aria-describedby="wall-removal-note" @click="confirmWallRemoval">确认打通</button>
+        </div>
       </template>
 
       <template v-else-if="dialog === 'expand'">

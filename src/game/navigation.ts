@@ -11,7 +11,7 @@ export const tileKey = (p: Position) => {
 }
 
 /** A layout snapshot: routes never scan furniture or read reactive game state. */
-export function createNavigation(state: Pick<GameState, 'rooms' | 'buildings'>, floor = 1) {
+export function createNavigation(state: Pick<GameState, 'rooms' | 'removedWalls' | 'buildings'>, floor = 1) {
   const rooms = roomsOnFloor(state, floor)
   const buildings = buildingsOnFloor(state, floor)
   // Keep room/tile order identical to freeResidentTiles so activity choices stay stable.
@@ -38,7 +38,7 @@ export function createNavigation(state: Pick<GameState, 'rooms' | 'buildings'>, 
   tiles.forEach((tile, i) => {
     directions.forEach(([dx, dz], direction) => {
       const next = withFloor({ x: tile.x + dx, z: tile.z + dz }, floor), index = indices.get(tileKey(next))
-      if (index !== undefined && walkable[index] && canCrossWall(tile, next)) neighbors[i * 4 + direction] = index
+      if (index !== undefined && walkable[index] && canCrossWall(state, tile, next)) neighbors[i * 4 + direction] = index
     })
   })
   const freeTiles: readonly Position[] = tiles.filter((tile, i) => walkable[i] && !isOpenDoorTile(state, tile))

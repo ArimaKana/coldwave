@@ -11,7 +11,7 @@ interface SceneStateTarget {
 export function watchSceneState(game: () => GameState, scene: () => SceneStateTarget | undefined) {
   const stopVisual = watch(() => {
     const state = game()
-    return [state.day, state.heating, state.floorHeating, state.powerPlantOnline, state.resources.fuel, state.floors, state.rooms, state.buildings, state.survivors, state.pets, state.playerAppearance]
+    return [state.day, state.heating, state.floorHeating, state.powerPlantOnline, state.resources.fuel, state.floors, state.rooms, state.removedWalls, state.buildings, state.survivors, state.pets, state.playerAppearance]
   }, () => scene()?.sync(toRaw(game())), { deep: true })
   const stopPosition = watch(() => {
     const state = game()

@@ -3,7 +3,7 @@ import { createCloudGameStore, formatCloudSaveFailure, parseCloudMarker } from '
 import { readLocalSaveMeta, writeLocalSaveMeta } from './localSaveMeta'
 import { createGame, endDay } from './engine'
 import { useFollowReward } from './followReward'
-import { CHEAT_SAVE_KEY, loadGame, SAVE_KEY, serializeSave } from './persistence'
+import { CHEAT_SAVE_KEY, loadGame, parseSave, SAVE_KEY, serializeSave } from './persistence'
 import { useGameSave } from './useGameSave'
 
 function gameAt(day: number, cheatMode = false) {
@@ -241,6 +241,103 @@ describe('Toy game saves', () => {
     expect(sdk.setCloudStorage).toHaveBeenCalledTimes(2)
     expect(await store.load()).toMatchObject({ day: 3, started: true })
     expect(JSON.parse(local.get(SAVE_KEY)!)).toMatchObject({ day: 3, started: true })
+  })
+
+  it('manually writes the current position even when cloud autosave would skip it', async () => {
+    const { sdk, open, store } = cloudStorage()
+    const session = useGameSave(false, open)
+    await session.initialize()
+    session.game.player = { x: 4, z: 6 }
+    expect(await session.save()).toBe(true)
+    expect(sdk.setCloudStorage).not.toHaveBeenCalled()
+
+    expect(await session.saveManually()).toBe(true)
+    expect((await store.load())?.player).toEqual({ x: 4, z: 6 })
+  })
+
+  it('recreates a deleted local slot on manual save and resumes autosave', async () => {
+    local.set(SAVE_KEY, serializeSave(gameAt(3)))
+    const session = useGameSave(false, async () => undefined)
+    await session.initialize()
+    local.delete(SAVE_KEY)
+    expect(session.save()).toBe(false)
+    expect(await session.saveManually()).toBe(true)
+    expect(loadGame().state.day).toBe(3)
+
+    session.game.day = 4
+    expect(session.save()).toBe(true)
+    expect(loadGame().state.day).toBe(4)
+  })
+
+  it('persists and applies an import after queued cloud saves finish', async () => {
+    const { open, sdk, items, store } = cloudStorage()
+    const session = useGameSave(false, open)
+    await session.initialize()
+    let finishWrite!: () => void
+    sdk.setCloudStorage.mockImplementationOnce(update => new Promise(resolve => {
+      finishWrite = () => { Object.assign(items, update); resolve() }
+    }))
+    session.game.started = true
+    const first = session.save()
+    await vi.waitFor(() => expect(sdk.setCloudStorage).toHaveBeenCalledTimes(1))
+    session.game.day = 2
+    const queued = session.save()
+
+    const backup = gameAt(4)
+    endDay(backup)
+    const imported = session.saveManually(parseSave(serializeSave(backup))!)
+    expect(session.game.day).toBe(2)
+    finishWrite()
+    expect(await first).toBe(true)
+    expect(await queued).toBe(true)
+    expect(await imported).toBe(true)
+    const restored = { day: 5, previousDay: { day: 4 } }
+    expect(session.game).toMatchObject(restored)
+    expect(await store.load()).toMatchObject(restored)
+    expect(loadGame().state).toMatchObject(restored)
+  })
+
+  it('retains current progress after a failed cloud import and lets the player retry', async () => {
+    const { open, sdk, store } = cloudStorage()
+    await store.save(serializeSave(gameAt(2)))
+    const session = useGameSave(false, open)
+    await session.initialize()
+    sdk.setCloudStorage.mockRejectedValueOnce(new Error('Offline'))
+
+    expect(await session.saveManually(gameAt(8))).toBe(false)
+    expect(session.game.day).toBe(2)
+    expect((await store.load())?.day).toBe(2)
+    expect(await session.saveManually(gameAt(8))).toBe(true)
+    expect(session.game.day).toBe(8)
+    expect((await store.load())?.day).toBe(8)
+  })
+
+  it('keeps an import local when another page has since written to the cloud', async () => {
+    const { open, store } = cloudStorage()
+    await store.save(serializeSave(gameAt(2)))
+    const session = useGameSave(false, open)
+    await session.initialize()
+    await store.save(serializeSave(gameAt(4)))
+
+    expect(await session.saveManually(gameAt(8))).toBe(true)
+    expect(session.conflict.value).toBe(true)
+    expect(session.mode.value).toBe('local')
+    expect(session.game.day).toBe(8)
+    expect(loadGame().state.day).toBe(8)
+    expect((await store.load())?.day).toBe(4)
+  })
+
+  it('syncs an explicitly imported intro save if the cloud is empty', async () => {
+    const { open, sdk, store } = cloudStorage()
+    sdk.getCloudStorage.mockRejectedValueOnce(new Error('Offline'))
+    const session = useGameSave(false, open)
+    expect(await session.initialize()).toBe(false)
+    const backup = { ...createGame(), seed: 123 }
+
+    expect(await session.saveManually(backup)).toBe(true)
+    expect(loadGame().state).toMatchObject({ started: false, seed: 123 })
+    expect(await session.reconcile()).toBe('uploaded')
+    expect(await store.load()).toMatchObject({ started: false, seed: 123 })
   })
 
   it('retains the original SDK error and payload diagnostics after a cloud write recovers', async () => {

@@ -4,7 +4,7 @@ import { CloudSaveConflictError, createCloudGameStore, describeCloudSaveError, p
 import { readCloudSaveFailure, writeCloudSaveFailure } from './cloudDiagnostics'
 import { createGame } from './engine'
 import { readLocalSaveMeta, writeLocalSaveMeta, type LocalSaveMeta } from './localSaveMeta'
-import { createGameSaver, loadGame, readLocalSave, saveKey, serializeSave } from './persistence'
+import { createGameSaver, loadGame, readLocalSave, saveGame, saveKey, serializeSave } from './persistence'
 import type { GameState } from './types'
 
 type SaveMode = 'checking' | 'local' | 'cloud'
@@ -42,8 +42,9 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
   let savedProgress = ''
   let writing: Promise<boolean> | undefined
   let nextWrite: Promise<boolean> | undefined
+  let manualWrite: Promise<boolean> | undefined
   let reconciling: Promise<ReconcileResult> | undefined
-  // The local slot's metadata when this session loaded it, and the progress it held.
+  // The local slot's cloud origin and the progress this session started with.
   let baseMeta: LocalSaveMeta | null = null
   let baseProgress = ''
   let lastLocalSavedAt: number | null = null
@@ -73,17 +74,17 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
     if (lastLocalSavedAt !== null) writeLocalSaveMeta(cheatMode, { savedAt: lastLocalSavedAt, pending: false, base: baseMeta?.base ?? null })
   }
 
-  function localSaver() {
-    const saver = createGameSaver(game)
-    return () => {
-      const saved = saver()
-      if (saved) {
-        lastLocalSavedAt = Date.now()
-        // Only a session that fell back after a failed cloud read may upload this save later.
-        writeLocalSaveMeta(cheatMode, { savedAt: lastLocalSavedAt, pending: degraded.value && !conflict.value, base: baseMeta?.base ?? null })
-      }
-      return saved
-    }
+  function saveLocally(manualState?: GameState) {
+    const saved = manualState ? saveGame(manualState) : saveLocal?.()
+    if (!saved) return false
+    // An explicit save can recreate a slot that autosave stopped writing to.
+    if (manualState) saveLocal = createGameSaver(game)
+    lastLocalSavedAt = Date.now()
+    const meta = { savedAt: lastLocalSavedAt, pending: degraded.value && !conflict.value, base: baseMeta?.base ?? null }
+    // Explicit saves can include only a new position or an unstarted game.
+    if (manualState && meta.pending) baseMeta = meta
+    writeLocalSaveMeta(cheatMode, meta)
+    return true
   }
 
   // Keep the last cloud save locally so a later session whose cloud read fails
@@ -113,7 +114,7 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
       recovered.value = false
     }
     baseProgress = gameProgress(game)
-    saveLocal = localSaver()
+    saveLocal = createGameSaver(game)
     mode.value = 'local'
   }
 
@@ -178,7 +179,7 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
   // degraded session uploads local progress, and never over a save another page
   // wrote after this session's base.
   async function reconcile(): Promise<ReconcileResult> {
-    if (mode.value !== 'local' || !degraded.value || conflict.value) return 'skipped'
+    if (mode.value !== 'local' || !degraded.value || conflict.value || manualWrite) return 'skipped'
     if (reconciling) return reconciling
     const attempt = (async (): Promise<ReconcileResult> => {
       let store: ReturnType<typeof createCloudGameStore> | undefined
@@ -193,7 +194,7 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
         const localSavedAt = lastLocalSavedAt ?? baseMeta?.savedAt ?? Date.now()
         const cloudSavedAt = markerTime(marker)
         let upload: boolean
-        if (cloudSave === null) upload = dirty && game.started
+        if (cloudSave === null) upload = dirty && (game.started || baseMeta?.pending === true)
         else if (base === null) upload = dirty && (cloudSavedAt === null || localSavedAt > cloudSavedAt)
         else upload = marker === base && dirty
         // Someone else wrote after this session's base: the cloud holds a newer save.
@@ -262,23 +263,29 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
     writeCloudSaveFailure(null)
   }
 
+  function switchToLocalAfterConflict() {
+    conflict.value = true
+    saveLocal = createGameSaver(game)
+    mode.value = 'local'
+  }
+
+  async function writeCloud(store: ReturnType<typeof createCloudGameStore>, state: GameState, progress: string) {
+    const raw = serializeSave(state)
+    const written = await store.save(raw)
+    savedProgress = progress
+    writeMirror(raw, written.marker, written.savedAt)
+  }
+
   function saveCloud(store: ReturnType<typeof createCloudGameStore>): Promise<boolean> {
-    if (mode.value !== 'cloud') return Promise.resolve(saveLocal?.() ?? false)
+    if (mode.value !== 'cloud') return Promise.resolve(saveLocally())
     const progress = gameProgress(game)
     if (progress === savedProgress) return Promise.resolve(true)
-    const raw = serializeSave(game)
-    writing = store.save(raw).then(written => {
-      savedProgress = progress
-      writeMirror(raw, written.marker, written.savedAt)
-      return true
-    }, error => {
+    writing = writeCloud(store, game, progress).then(() => true, error => {
       if (error instanceof CloudSaveConflictError) {
         // Another page owns the cloud slot now. Keep this page's progress in
         // local storage instead of overwriting the newer save.
-        conflict.value = true
-        saveLocal = localSaver()
-        mode.value = 'local'
-        saveLocal()
+        switchToLocalAfterConflict()
+        saveLocally()
       }
       return false
     }).finally(() => { writing = undefined })
@@ -286,7 +293,8 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
   }
 
   function save(): boolean | Promise<boolean> {
-    if (mode.value === 'local') return saveLocal?.() ?? false
+    if (manualWrite) return false
+    if (mode.value === 'local') return saveLocally()
     if (mode.value !== 'cloud' || !cloud) return false
     const store = cloud
     // While a write is running, one follow-up write takes the latest state.
@@ -299,5 +307,34 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
     return nextWrite
   }
 
-  return { game, mode, restored, recovered, degraded, conflict, cloudSaveFailure, clearCloudSaveFailure, initialize, reconcile, save }
+  async function writeManualSave(replacement?: GameState): Promise<boolean> {
+    // Finish earlier writes before saving the requested state. Apply an import
+    // only after storage accepts it, so a failed import leaves the game playable.
+    await reconciling
+    await (nextWrite ?? writing)
+    const state = replacement ?? game
+    if (mode.value === 'cloud' && cloud) {
+      try {
+        await writeCloud(cloud, state, gameProgress(state))
+      } catch (error) {
+        if (!(error instanceof CloudSaveConflictError)) return false
+        switchToLocalAfterConflict()
+      }
+    }
+    if (mode.value === 'local' && !saveLocally(state)) return false
+    if (replacement) {
+      Object.assign(game, { playerAppearance: undefined }, replacement)
+      restored.value = true
+      recovered.value = false
+    }
+    return true
+  }
+
+  function saveManually(replacement?: GameState): Promise<boolean> {
+    if (mode.value === 'checking' || manualWrite || (replacement && replacement.cheatMode !== cheatMode)) return Promise.resolve(false)
+    manualWrite = writeManualSave(replacement).finally(() => { manualWrite = undefined })
+    return manualWrite
+  }
+
+  return { game, mode, restored, recovered, degraded, conflict, cloudSaveFailure, clearCloudSaveFailure, initialize, reconcile, save, saveManually }
 }

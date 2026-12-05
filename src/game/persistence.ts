@@ -61,7 +61,8 @@ function readCheckpoint(state: GameState, previous: Record<string, unknown>): Ga
 
 export function parseSave(raw: string): GameState | null {
   try {
-    const data = JSON.parse(raw)
+    // Drop prototype setters and Vue flags before applying save data to reactive state.
+    const data = JSON.parse(raw, (key, value) => key === '__proto__' || key.startsWith('__v_') ? undefined : value)
     const previous = data?.previousDay
     const state = validateState({ ...data, previousDay: null })
     if (!state) return null
@@ -287,7 +288,7 @@ function validateState(s: GameState): GameState | null {
         if (typeof c.label !== 'string' || typeof c.description !== 'string' || !c.effect || typeof c.effect !== 'object') return null
         for (const key of ['credits', 'health'] as const) if (c.effect[key] !== undefined && !finite(c.effect[key], -1e6, 1e6)) return null
         if (c.effect.helpedSurvivor !== undefined && typeof c.effect.helpedSurvivor !== 'boolean') return null
-        if (c.effect.resources && Object.entries(c.effect.resources).some(([key, v]) => !(key in createGame().resources) || !finite(v, -1e6, 1e6))) return null
+        if (c.effect.resources && Object.entries(c.effect.resources).some(([key, v]) => !Object.hasOwn(createGame().resources, key) || !finite(v, -1e6, 1e6))) return null
         const p = c.effect.survivor
         if (p && (typeof p.id !== 'string' || typeof p.name !== 'string' || !['engineer', 'doctor', 'farmer', 'scout'].includes(p.profession))) return null
         if (p?.appearance !== undefined && !validAppearance(p.appearance)) return null

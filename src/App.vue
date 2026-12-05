@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { version as gameVersion } from '../package.json'
 import { announcementsByVersion } from './game/announcements'
 import GameIcon from './components/GameIcon.vue'
@@ -25,6 +25,7 @@ import type { RoomSurface } from './game/roomFinishes'
 import { DEFAULT_FURNITURE_MATERIAL, furnitureMaterialsFor } from './game/furnitureMaterials'
 import { availableActions, availableCredits, availableResource, constructionCost, isCheatEntry } from './game/cheats'
 import { useGameSave } from './game/useGameSave'
+import { parseSave, serializeSave } from './game/persistence'
 import { formatCloudSaveFailure } from './game/cloudSave'
 import { cloudFailureNoticeDue } from './game/cloudDiagnostics'
 import { claimPhoneQualityPrompt, loadGraphicsQuality, saveGraphicsQuality, shouldCheckPhoneQuality } from './game/settings'
@@ -36,13 +37,13 @@ import { expansionPlots, floorOf, roomAt, roomsOnFloor, sameRoom, withFloor } fr
 import { WEATHER, weatherForDay } from './game/weather'
 import { GENERATOR_WATTS, POWER_REASON, powerStatus } from './game/power'
 import { FINAL_UNLOCK_DAY, FURNITURE_MILESTONES, furnitureUnlockNote, isFurnitureUnlocked, nextFurnitureMilestone, survivedWinterDays, type BuildCatalogId } from './game/progression'
-import type { ActionResult, BuildingKind, Direction, FurnitureCategory, FurnitureRotation, InventoryItem, Pet, PetInteraction, Position, Room, Tab } from './game/types'
+import type { ActionResult, BuildingKind, Direction, FurnitureCategory, FurnitureRotation, GameState, InventoryItem, Pet, PetInteraction, Position, Room, Tab } from './game/types'
 import { buyPetTerrarium, findAutoPlacement, interactWithPet, PET_DEFS, petFacilityDef, petFacilityStatus, petFloor } from './game/pets'
 import { furnitureRotation, nextRotation } from './game/rotation'
 import { autoExplore, beginManualExpedition, DEFAULT_SURFACE_LOCATION, EXTRACTION_DURATION, MAX_CARRIED_MAGAZINES, downRaidCompanion, restartPowerPlant, settleManualExpedition, surfaceLocation, SURFACE_LOCATIONS, type AutoExploreReport, type ManualExpeditionSession, type RaidLoadout, type RaidResult, type RaidSettlement, type SurfaceLocationId, type SurfaceRegionAction, type SurfaceRegionMarker } from './game/extraction'
 import { SURFACE_JOBS, type SurfaceJob } from './game/surfaceJobs'
 
-const { game, mode: saveMode, restored, recovered, degraded, conflict, cloudSaveFailure, clearCloudSaveFailure, initialize, reconcile, save } =
+const { game, mode: saveMode, restored, recovered, degraded, conflict, cloudSaveFailure, clearCloudSaveFailure, initialize, reconcile, save, saveManually } =
   useGameSave(isCheatEntry(window.location.search))
 const { checking: checkingFollowReward, saving: savingFollowReward, check: checkFollowReward, cancel: cancelFollowReward } = useFollowReward(game, save)
 const rewindError = ref('')
@@ -69,7 +70,7 @@ const raidCompanion = computed(() => game.survivors.find(person => person.id ===
 const tutorialProgress = ref<TutorialProgress>(null)
 const graphicsQuality = ref(loadGraphicsQuality())
 type PetDiscoveryReturn = 'expedition' | 'raidReport'
-type Dialog = Exclude<Tab, 'build'> | 'actions' | 'work' | PetDiscoveryReturn | 'petDiscovery' | 'settings' | 'advance' | 'expand' | 'digFloor' | 'removeWall' | 'restart' | 'report' | 'recycle' | 'resourceRecycle' | 'milestones' | 'followReward' | 'qualityCheck' | 'qualityPrompt' | 'announcement'
+type Dialog = Exclude<Tab, 'build'> | 'actions' | 'work' | PetDiscoveryReturn | 'petDiscovery' | 'settings' | 'importSave' | 'advance' | 'expand' | 'digFloor' | 'removeWall' | 'restart' | 'report' | 'recycle' | 'resourceRecycle' | 'milestones' | 'followReward' | 'qualityCheck' | 'qualityPrompt' | 'announcement'
 const dialog = ref<Dialog | null>(shouldCheckPhoneQuality(graphicsQuality.value) ? 'qualityCheck' : null)
 const discoveringPet = computed(() => dialog.value === 'petDiscovery')
 const shopTabs = [
@@ -90,6 +91,7 @@ const buildCatalogOpen = ref(false)
 const decorating = ref(false)
 const buildOpen = computed(() => buildCatalogOpen.value || !!selection.value)
 const sceneRef = ref<InstanceType<typeof ShelterScene>>()
+const sceneVersion = ref(0)
 const sceneLayer = ref<SceneLayer>('basement')
 const activeFloor = ref(1)
 const cameraDragMode = ref<DragMode>('pan')
@@ -120,6 +122,9 @@ const petReaction = ref('')
 const petPrompt = ref<{ pet: Pet; returnTo: PetDiscoveryReturn } | null>(null)
 const modalRef = ref<HTMLElement>()
 const cloudSaveDiagnosticRef = ref<HTMLTextAreaElement>()
+const saveFileInput = ref<HTMLInputElement>()
+const importCandidate = shallowRef<GameState | null>(null)
+const saveTask = ref<'read' | 'write' | null>(null)
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let cloudSaveFailed = false
 let lastCloudFailureNotice = 0
@@ -399,8 +404,9 @@ function cancelPlacement() {
 function closeBuild() { buildCatalogOpen.value = false; cancelPlacement() }
 function beginBackdropClick(event: PointerEvent) { backdropPressed = event.target === event.currentTarget }
 function dismissDialog() {
-  if (dialog.value === 'qualityCheck') return
+  if (dialog.value === 'qualityCheck' || saveTask.value) return
   if (dialog.value === 'petDiscovery') { dismissPetPrompt(); return }
+  if (dialog.value === 'importSave') { cancelImport(); return }
   dialog.value = dialog.value === 'resourceRecycle' ? 'stock' : null
 }
 function dismissBackdrop(event: MouseEvent) {
@@ -495,7 +501,7 @@ function place(position: Position) {
   if (result.ok) cancelPlacement()
 }
 function syncPlayerPosition(position: Position) {
-  if (!checkingSave.value && !savingFollowReward.value) game.player = position
+  if (!checkingSave.value && !savingFollowReward.value && saveTask.value !== 'write') game.player = position
 }
 function onHover(position: Position | null, valid: boolean) { hover.value = position; hoverValid.value = valid }
 function expandAt(room: Room) {
@@ -715,13 +721,81 @@ async function rewindGame() {
   act(result)
 }
 function exportSave() {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(game, null, 2)], { type: 'application/json' }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `coldwave-day-${game.day}.json`
-  a.click()
-  URL.revokeObjectURL(url)
-  notify('存档已导出')
+  try {
+    const url = URL.createObjectURL(new Blob([serializeSave(game)], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `coldwave-day-${game.day}.json`
+    link.hidden = true
+    document.body.append(link)
+    try { link.click() } finally {
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 30_000)
+    }
+    notify('存档已导出。')
+  } catch { notify('导出存档失败，请重试。', false) }
+}
+
+async function readSaveFile(event: Event) {
+  const input = event.currentTarget as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || saveTask.value) return
+  saveTask.value = 'read'
+  try {
+    const state = parseSave(await file.text())
+    if (!mounted) return
+    if (!state) { notify('存档文件无效，请选择从本游戏导出的 JSON 文件。', false); return }
+    if (state.cheatMode !== game.cheatMode) {
+      notify(`这份存档属于${state.cheatMode ? '作弊' : '普通'}模式，请切换到对应模式后导入。`, false)
+      return
+    }
+    importCandidate.value = state
+    dialog.value = 'importSave'
+  } catch {
+    if (mounted) notify('无法读取存档文件，请重新选择。', false)
+  } finally {
+    saveTask.value = null
+  }
+}
+
+function cancelImport() {
+  importCandidate.value = null
+  dialog.value = 'settings'
+}
+
+async function saveFromSettings(replacement?: GameState) {
+  if (saveTask.value) return
+  const hadPendingSave = saveTimer !== undefined || cloudSaveFailed
+  clearTimeout(saveTimer)
+  saveTimer = undefined
+  saveTask.value = 'write'
+  let saved = false
+  try {
+    saved = await saveManually(replacement).catch(() => false)
+    if (!mounted) return
+    const destination = saveMode.value === 'cloud' ? '云端' : '本地'
+    if (!saved) {
+      notify(replacement ? `导入失败，未能保存到${destination}。` : `未能保存到${destination}，请重试。`, false)
+      return
+    }
+    clearTimeout(saveTimer)
+    saveTimer = undefined
+    cloudSaveFailed = false
+    lastCloudFailureNotice = 0
+    if (replacement) {
+      importCandidate.value = null
+      if (replacement.started) tutorialProgress.value = null
+      sceneVersion.value++
+      returnToShelter()
+      notify(`已导入第 ${game.day} 天的存档，并保存到${destination}。`)
+    } else {
+      notify(`进度已保存到${destination}。`)
+    }
+  } finally {
+    saveTask.value = null
+    if (mounted && !saved && hadPendingSave && saveTimer === undefined) scheduleSave()
+  }
 }
 async function toggleSound() {
   try { soundOn.value = await audio.toggle() } catch { notify('此浏览器暂时无法播放环境音。', false) }
@@ -759,7 +833,7 @@ watch(tutorialProgress, saveTutorialProgress, { flush: 'sync' })
 function flushAutosave() {
   clearTimeout(saveTimer)
   saveTimer = undefined
-  if (savingFollowReward.value) return
+  if (savingFollowReward.value || saveTask.value === 'write') return
   const result = save()
   if (typeof result === 'boolean') return
   void result.then(saved => {
@@ -785,7 +859,7 @@ function flushAutosave() {
   })
 }
 function scheduleSave() {
-  if (checkingSave.value || savingFollowReward.value) return
+  if (checkingSave.value || savingFollowReward.value || saveTask.value === 'write') return
   clearTimeout(saveTimer)
   saveTimer = setTimeout(flushAutosave, saveMode.value === 'cloud' ? 1_200 : 250)
 }
@@ -823,7 +897,7 @@ watch(() => !checkingSave.value && !waitingForQuality.value, ready => {
   game.readAnnouncementVersions.push(gameVersion)
   flushAutosave()
 })
-watch(() => [modalOpen.value, dialog.value, game.event?.id, saveMode.value, savingFollowReward.value] as const, async ([open, currentDialog], previous) => {
+watch(() => [modalOpen.value, dialog.value, game.event?.id, saveMode.value, savingFollowReward.value, saveTask.value] as const, async ([open, currentDialog], previous) => {
   backdropPressed = false
   if (currentDialog !== 'expand') expansionTarget.value = null
   if (currentDialog !== 'removeWall') wallTarget.value = null
@@ -834,7 +908,7 @@ watch(() => [modalOpen.value, dialog.value, game.event?.id, saveMode.value, savi
     if (currentDialog !== 'removeWall') closeBuild()
     if (!previous?.[0]) lastFocused = document.activeElement as HTMLElement
     await nextTick()
-    if (modalRef.value && (currentDialog === 'petDiscovery' || previous?.[1] === 'petDiscovery')) modalRef.value.scrollTop = 0
+    if (modalRef.value && (currentDialog === 'importSave' || currentDialog === 'petDiscovery' || previous?.[1] === 'petDiscovery')) modalRef.value.scrollTop = 0
     modalRef.value?.focus()
   } else if (lastFocused?.isConnected) lastFocused.focus()
 })
@@ -903,7 +977,7 @@ onBeforeUnmount(() => {
   <div class="app-shell" :class="{ winter: cold }" @contextmenu="preventGameContextMenu">
     <main class="game-layout" :class="{ 'build-mode': buildOpen }" :inert="modalOpen || tutorialOpen || !!activeRaid || undefined" @pointerdown.capture="touchInput = $event.pointerType === 'touch'">
       <section class="world-view" aria-label="避难所场景">
-        <ShelterScene v-if="!waitingForQuality && !checkingSave" ref="sceneRef" :game="game" :selection="selection" :selected-uid="selectedInspection" :selected-pet-id="selectedPetId" :moving-uid="movingUid" :rotation="rotation" :grid="grid" :quality="graphicsQuality" :interactive="!modalOpen && !tutorialOpen" :suspended="!!activeRaid" :layer="sceneLayer" :floor="activeFloor" :community-winter="cold" :regions="surfaceRegions" :drag-mode="cameraDragMode" @hover="onHover" @place="place" @player-move="syncPlayerPosition" @inspect="inspect" @inspect-pet="inspectPet" @furniture-anchor="furnitureAnchor = $event" @pet-anchor="petAnchor = $event" @placement-phase="placementPhase = $event" @expand="expandAt" @select-region="openSurfaceRegion" @region-markers="regionMarkers = $event" />
+        <ShelterScene v-if="!waitingForQuality && !checkingSave" :key="sceneVersion" ref="sceneRef" :game="game" :selection="selection" :selected-uid="selectedInspection" :selected-pet-id="selectedPetId" :moving-uid="movingUid" :rotation="rotation" :grid="grid" :quality="graphicsQuality" :interactive="!modalOpen && !tutorialOpen" :suspended="!!activeRaid" :layer="sceneLayer" :floor="activeFloor" :community-winter="cold" :regions="surfaceRegions" :drag-mode="cameraDragMode" @hover="onHover" @place="place" @player-move="syncPlayerPosition" @inspect="inspect" @inspect-pet="inspectPet" @furniture-anchor="furnitureAnchor = $event" @pet-anchor="petAnchor = $event" @placement-phase="placementPhase = $event" @expand="expandAt" @select-region="openSurfaceRegion" @region-markers="regionMarkers = $event" />
         <div v-if="sceneLayer === 'surface' && !modalOpen" class="surface-region-layer" :aria-label="cold ? '可探索区域' : '招工地点'">
           <button v-for="marker in regionMarkers" v-show="marker.visible" :key="marker.location.id" class="surface-region-marker"
             :style="{ left: `${marker.x}px`, top: `${marker.y}px` }" :aria-label="cold ? `探索${marker.location.name}` : `${marker.location.name}${marker.label} 回响`" @click.stop="openSurfaceRegion(marker.location.id)">
@@ -1042,7 +1116,7 @@ onBeforeUnmount(() => {
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
-      :aria-describedby="dialog === 'qualityPrompt' ? 'quality-prompt-note' : discoveringPet ? 'pet-discovery-summary' : undefined"
+      :aria-describedby="dialog === 'qualityPrompt' ? 'quality-prompt-note' : dialog === 'importSave' && !saveTask ? 'import-save-note' : discoveringPet ? 'pet-discovery-summary' : undefined"
       tabindex="-1"
     >
       <template v-if="dialog === 'qualityPrompt'">
@@ -1057,8 +1131,8 @@ onBeforeUnmount(() => {
         <h2 id="modal-title" role="status">{{ dialog === 'qualityCheck' ? '正在检测设备…' : '正在读取存档…' }}</h2>
       </template>
 
-      <template v-else-if="savingFollowReward">
-        <h2 id="modal-title" role="status">正在保存进度…</h2>
+      <template v-else-if="savingFollowReward || saveTask">
+        <h2 id="modal-title" role="status">{{ saveTask === 'read' ? '正在读取存档…' : '正在保存进度…' }}</h2>
       </template>
 
       <template v-else-if="dialog === 'announcement'">
@@ -1069,7 +1143,50 @@ onBeforeUnmount(() => {
         <button class="primary-button full" @click="dismissDialog">继续游戏</button>
       </template>
 
-      <template v-else-if="!game.started"><div class="intro-decoration"><GameIcon name="snow" :size="62" /></div><span class="eyebrow">A SECOND CHANCE / 末日前七天</span><h2 id="modal-title">你记得，<br />世界熄灭的那一天。</h2><p class="modal-story">你重生在灾变前七天，方舟系统随之觉醒。</p><div class="system-message"><span><GameIcon name="action" :size="16" />方舟系统已觉醒</span><p>7 天后，火山集体爆发，浓烟蔽日，地球进入永久冰河时代。<br /><br />囤积物资，掘建地下室。为自己，也为门外的人留一盏灯。</p></div><div class="intro-grant"><span>初始补助</span><strong><GameIcon name="credits" :size="17" />2,400 回响</strong><span>7 天准备时间</span></div><button class="primary-button full" @click="start">这一次，做好准备<GameIcon name="right" :size="18" /></button><small class="modal-footnote">单人策略生存 · 回合推进 · 自动保存</small></template>
+      <template v-else-if="dialog === 'settings'">
+        <button class="modal-close icon-button" aria-label="关闭设置" @click="dismissDialog"><GameIcon name="close" /></button>
+        <h2 id="modal-title">设置</h2>
+        <p v-if="game.cheatMode" class="modal-story small">作弊模式 · 全部家具解锁，回响、建材与行动次数无限。</p>
+        <div class="settings-row save-row">
+          <div class="save-row-heading"><strong id="save-actions-label">游戏存档</strong><small>{{ saveLocationLabel }}</small></div>
+          <div class="save-actions" role="group" aria-labelledby="save-actions-label">
+            <button class="secondary-button" @click="saveFromSettings()">手动保存</button>
+            <button class="secondary-button" @click="saveFileInput?.click()">导入存档</button>
+            <button class="secondary-button" @click="exportSave">导出存档</button>
+          </div>
+          <input ref="saveFileInput" type="file" accept=".json,application/json" hidden @change="readSaveFile" />
+        </div>
+        <div class="settings-row quality-row">
+          <strong id="quality-label">画质</strong>
+          <div class="quality-switch" role="group" aria-labelledby="quality-label" aria-describedby="quality-note">
+            <button :class="{ active: graphicsQuality === 'high' }" :aria-pressed="graphicsQuality === 'high'" @click="graphicsQuality = 'high'">高画质</button>
+            <button :class="{ active: graphicsQuality === 'low' }" :aria-pressed="graphicsQuality === 'low'" @click="graphicsQuality = 'low'">低画质</button>
+          </div>
+          <small id="quality-note">{{ graphicsQuality === 'high' ? '完整光影与景深，画面更细腻。' : '减少画面特效，运行更流畅。' }}</small>
+        </div>
+        <div class="settings-row"><strong>环境音效</strong><button class="switch" :class="{ on: soundOn }" role="switch" :aria-checked="soundOn" aria-label="环境音效" @click="toggleSound"><i></i></button></div>
+        <div v-if="game.started && !game.gameOver && !game.event" class="settings-row"><strong>操作指引</strong><button class="secondary-button" @click="openTutorial"><GameIcon name="compass" :size="16" />重新查看</button></div>
+        <div v-if="cloudSaveFailure" class="settings-row diagnostic-row">
+          <strong>云存档诊断</strong>
+          <small>最近一次云存档读取或同步失败的信息，不包含存档内容。可截图或复制后反馈。</small>
+          <textarea ref="cloudSaveDiagnosticRef" class="save-diagnostic" :value="cloudSaveDiagnostic" readonly rows="7" aria-label="云存档失败诊断信息"></textarea>
+          <button class="secondary-button full" @click="copyCloudSaveDiagnostic">复制诊断信息</button>
+          <button class="secondary-button full" @click="clearCloudSaveFailure">清除诊断信息</button>
+        </div>
+        <button v-if="game.started && !game.gameOver && !game.event" class="restart-button" @click="dialog = 'restart'"><GameIcon name="restart" :size="16" />重新开始</button>
+        <small class="modal-footnote">当前版本 {{ gameVersion }}</small>
+      </template>
+
+      <template v-else-if="dialog === 'importSave' && importCandidate">
+        <h2 id="modal-title">导入存档？</h2>
+        <p id="import-save-note" class="modal-story">确认后，第 {{ importCandidate.day }} 天的存档将覆盖当前进度。</p>
+        <div class="modal-actions">
+          <button class="secondary-button" @click="cancelImport">取消</button>
+          <button class="primary-button" @click="saveFromSettings(importCandidate)">确认导入</button>
+        </div>
+      </template>
+
+      <template v-else-if="!game.started"><div class="intro-decoration"><GameIcon name="snow" :size="62" /></div><span class="eyebrow">A SECOND CHANCE / 末日前七天</span><h2 id="modal-title">你记得，<br />世界熄灭的那一天。</h2><p class="modal-story">你重生在灾变前七天，方舟系统随之觉醒。</p><div class="system-message"><span><GameIcon name="action" :size="16" />方舟系统已觉醒</span><p>7 天后，火山集体爆发，浓烟蔽日，地球进入永久冰河时代。<br /><br />囤积物资，掘建地下室。为自己，也为门外的人留一盏灯。</p></div><div class="intro-grant"><span>初始补助</span><strong><GameIcon name="credits" :size="17" />2,400 回响</strong><span>7 天准备时间</span></div><button class="primary-button full" @click="start">这一次，做好准备<GameIcon name="right" :size="18" /></button><button class="text-button centered" @click="dialog = 'settings'">设置</button><small class="modal-footnote">单人策略生存 · 回合推进 · 自动保存</small></template>
 
       <template v-else-if="game.gameOver">
         <div class="modal-emblem"><GameIcon name="moon" :size="32" /></div>
@@ -1089,9 +1206,10 @@ onBeforeUnmount(() => {
           <button :class="game.previousDay ? 'secondary-button' : 'primary-button'" @click="restartGame">从第 1 天重新开始</button>
         </div>
         <button class="text-button centered" @click="exportSave">导出这段旅程</button>
+        <button class="text-button centered" @click="dialog = 'settings'">设置</button>
       </template>
 
-      <template v-else-if="game.event"><span class="event-day">DAY {{ String(game.day).padStart(2, '0') }}</span><div class="modal-emblem"><GameIcon :name="eventIcon(game.event.id)" :size="31" /></div><span class="eyebrow">{{ game.event.eyebrow }}</span><h2 id="modal-title">{{ game.event.title }}</h2><p class="modal-story">{{ game.event.body }}</p><div class="event-choices"><button v-for="(choice, index) in game.event.choices" :key="choice.label" :disabled="!!choiceDisabled(game, choice)" @click="act(resolveEvent(game, index))"><span class="choice-index">0{{ index + 1 }}</span><span><strong>{{ choice.label }}</strong><small>{{ choiceDisabled(game, choice) ?? choice.description }}</small></span><GameIcon name="right" :size="17" /></button></div><p class="event-note"><GameIcon name="care" :size="13" />没有轻松的选择。系统会记住你的决定。</p></template>
+      <template v-else-if="game.event"><span class="event-day">DAY {{ String(game.day).padStart(2, '0') }}</span><div class="modal-emblem"><GameIcon :name="eventIcon(game.event.id)" :size="31" /></div><span class="eyebrow">{{ game.event.eyebrow }}</span><h2 id="modal-title">{{ game.event.title }}</h2><p class="modal-story">{{ game.event.body }}</p><div class="event-choices"><button v-for="(choice, index) in game.event.choices" :key="choice.label" :disabled="!!choiceDisabled(game, choice)" @click="act(resolveEvent(game, index))"><span class="choice-index">0{{ index + 1 }}</span><span><strong>{{ choice.label }}</strong><small>{{ choiceDisabled(game, choice) ?? choice.description }}</small></span><GameIcon name="right" :size="17" /></button></div><p class="event-note"><GameIcon name="care" :size="13" />没有轻松的选择。系统会记住你的决定。</p><button class="text-button centered" @click="dialog = 'settings'">设置</button></template>
 
       <template v-else-if="dialog === 'followReward'">
         <button class="modal-close icon-button" aria-label="关闭关注奖励" @click="dialog = null"><GameIcon name="close" /></button>
@@ -1369,32 +1487,6 @@ onBeforeUnmount(() => {
         <div class="modal-actions"><button class="secondary-button" @click="dialog = null">再准备一下</button><button class="primary-button" @click="advance">{{ dayForecast.gameOver ? '仍然结束这一天' : game.day === 7 ? '迎接寒潮' : '进入下一天' }}<GameIcon name="right" :size="17" /></button></div>
       </template>
 
-
-      <template v-else-if="dialog === 'settings'">
-        <button class="modal-close icon-button" aria-label="关闭设置" @click="dialog = null"><GameIcon name="close" /></button>
-        <h2 id="modal-title">设置</h2>
-        <p v-if="game.cheatMode" class="modal-story small">作弊模式 · 全部家具解锁，回响、建材与行动次数无限。</p>
-        <div class="settings-row quality-row">
-          <strong id="quality-label">画质</strong>
-          <div class="quality-switch" role="group" aria-labelledby="quality-label" aria-describedby="quality-note">
-            <button :class="{ active: graphicsQuality === 'high' }" :aria-pressed="graphicsQuality === 'high'" @click="graphicsQuality = 'high'">高画质</button>
-            <button :class="{ active: graphicsQuality === 'low' }" :aria-pressed="graphicsQuality === 'low'" @click="graphicsQuality = 'low'">低画质</button>
-          </div>
-          <small id="quality-note">{{ graphicsQuality === 'high' ? '完整光影与景深，画面更细腻。' : '减少画面特效，运行更流畅。' }}</small>
-        </div>
-        <div class="settings-row"><strong>环境音效</strong><button class="switch" :class="{ on: soundOn }" role="switch" :aria-checked="soundOn" aria-label="环境音效" @click="toggleSound"><i></i></button></div>
-        <div class="settings-row"><strong>操作指引</strong><button class="secondary-button" @click="openTutorial"><GameIcon name="compass" :size="16" />重新查看</button></div>
-        <div class="settings-row"><strong>存档位置</strong><span>{{ saveLocationLabel }}</span></div>
-        <div v-if="cloudSaveFailure" class="settings-row diagnostic-row">
-          <strong>云存档诊断</strong>
-          <small>最近一次云存档读取或同步失败的信息，不包含存档内容。可截图或复制后反馈。</small>
-          <textarea ref="cloudSaveDiagnosticRef" class="save-diagnostic" :value="cloudSaveDiagnostic" readonly rows="7" aria-label="云存档失败诊断信息"></textarea>
-          <button class="secondary-button full" @click="copyCloudSaveDiagnostic">复制诊断信息</button>
-          <button class="secondary-button full" @click="clearCloudSaveFailure">清除诊断信息</button>
-        </div>
-        <button class="restart-button" @click="dialog = 'restart'"><GameIcon name="restart" :size="16" />重新开始</button>
-        <small class="modal-footnote">当前版本 {{ gameVersion }}</small>
-      </template>
 
       <template v-else-if="dialog === 'restart'"><span class="eyebrow">A NEW BEGINNING</span><h2 id="modal-title">再次回到七天前？</h2><p class="modal-story">重新开始将覆盖当前进度，回到灾变前七天。</p><div class="modal-actions"><button class="secondary-button" @click="dialog = 'settings'">保留当前进度</button><button class="primary-button" @click="restartGame">确认重新开始</button></div></template>
 

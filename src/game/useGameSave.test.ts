@@ -636,4 +636,48 @@ describe('Toy game saves', () => {
     await vi.waitFor(() => expect(sdk.setCloudStorage).toHaveBeenCalledTimes(3))
     expect((await store.load())?.day).toBe(5)
   })
+
+  it('refuses to upload after an older game rewrote the marker without a stamp', async () => {
+    const { open, sdk, items } = cloudStorage()
+    const first = useGameSave(false, open)
+    await first.initialize()
+    first.game.started = true
+    expect(await first.save()).toBe(true)
+
+    sdk.getCloudStorage.mockRejectedValueOnce(new Error('Offline'))
+    const degraded = useGameSave(false, open)
+    expect(await degraded.initialize()).toBe(false)
+    degraded.game.day = 3
+    expect(degraded.save()).toBe(true)
+
+    // An older build rewrites the slot with a marker that carries no stamp.
+    items[SAVE_KEY] = items[SAVE_KEY]!.replace(/;.*$/, '')
+    const marker = items[SAVE_KEY]
+    expect(await degraded.reconcile()).toBe('conflict')
+    expect(degraded.conflict.value).toBe(true)
+    expect(degraded.mode.value).toBe('local')
+    expect(items[SAVE_KEY]).toBe(marker)
+  })
+
+  it('trusts the device clock when a legacy local save has no cloud origin', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      vi.setSystemTime(new Date('2026-12-05T12:00:00.000Z'))
+      const { open, sdk, store } = cloudStorage()
+      await store.save(serializeSave(gameAt(10)))
+      local.set(SAVE_KEY, JSON.stringify(gameAt(5)))
+      sdk.getCloudStorage.mockRejectedValueOnce(new Error('Offline'))
+      const degraded = useGameSave(false, open)
+      expect(await degraded.initialize()).toBe(false)
+      // This device's clock runs an hour fast, so its local save looks newer
+      // than a cloud save another device wrote at the same moment.
+      vi.setSystemTime(new Date('2026-12-05T13:00:00.000Z'))
+      degraded.game.day = 6
+      expect(degraded.save()).toBe(true)
+      expect(await degraded.reconcile()).toBe('uploaded')
+      expect((await store.load())?.day).toBe(6)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

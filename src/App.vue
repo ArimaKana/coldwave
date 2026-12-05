@@ -26,6 +26,7 @@ import { DEFAULT_FURNITURE_MATERIAL, furnitureMaterialsFor } from './game/furnit
 import { availableActions, availableCredits, availableResource, constructionCost, isCheatEntry } from './game/cheats'
 import { useGameSave } from './game/useGameSave'
 import { formatCloudSaveFailure } from './game/cloudSave'
+import { cloudFailureNoticeDue } from './game/cloudDiagnostics'
 import { claimPhoneQualityPrompt, loadGraphicsQuality, saveGraphicsQuality, shouldCheckPhoneQuality } from './game/settings'
 import { isPhoneDevice } from './platform/toy'
 import { loadTutorialProgress, saveTutorialProgress, type TutorialProgress } from './game/tutorial'
@@ -41,7 +42,7 @@ import { furnitureRotation, nextRotation } from './game/rotation'
 import { autoExplore, beginManualExpedition, DEFAULT_SURFACE_LOCATION, EXTRACTION_DURATION, MAX_CARRIED_MAGAZINES, downRaidCompanion, restartPowerPlant, settleManualExpedition, surfaceLocation, SURFACE_LOCATIONS, type AutoExploreReport, type ManualExpeditionSession, type RaidLoadout, type RaidResult, type RaidSettlement, type SurfaceLocationId, type SurfaceRegionAction, type SurfaceRegionMarker } from './game/extraction'
 import { SURFACE_JOBS, type SurfaceJob } from './game/surfaceJobs'
 
-const { game, mode: saveMode, restored, recovered, cloudSaveFailure, initialize, save } =
+const { game, mode: saveMode, restored, recovered, degraded, cloudSaveFailure, clearCloudSaveFailure, initialize, save } =
   useGameSave(isCheatEntry(window.location.search))
 const { checking: checkingFollowReward, saving: savingFollowReward, check: checkFollowReward, cancel: cancelFollowReward } = useFollowReward(game, save)
 const rewindError = ref('')
@@ -49,6 +50,11 @@ const checkingSave = computed(() => saveMode.value === 'checking')
 const currentAnnouncement = announcementsByVersion[gameVersion]
 const cloudSaveDiagnostic = computed(() => cloudSaveFailure.value
   ? [`游戏版本：${gameVersion}`, formatCloudSaveFailure(cloudSaveFailure.value)].join('\n') : '')
+const saveLocationLabel = computed(() => saveMode.value === 'cloud'
+  ? '云端 · 自动同步'
+  : saveMode.value === 'local'
+    ? (degraded.value ? '本地 · 云存档读取失败' : '本地')
+    : '检测中')
 const searchReport = ref<AutoExploreReport | null>(null)
 const searchLocationId = ref<SurfaceLocationId>(DEFAULT_SURFACE_LOCATION.id)
 const activeRaid = ref<ManualExpeditionSession | null>(null)
@@ -114,6 +120,7 @@ const modalRef = ref<HTMLElement>()
 const cloudSaveDiagnosticRef = ref<HTMLTextAreaElement>()
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let cloudSaveFailed = false
+let lastCloudFailureNotice = 0
 let mounted = false
 let lastFocused: HTMLElement | null = null
 let backdropPressed = false
@@ -753,11 +760,15 @@ function flushAutosave() {
   if (typeof result === 'boolean') return
   void result.then(saved => {
     if (!mounted) return
-    if (!saved && !cloudSaveFailed) {
-      notify('云存档同步失败，稍后会重试。', false)
-      saveTimer ??= setTimeout(flushAutosave, 8_000)
-    }
     cloudSaveFailed = !saved
+    if (saved) { lastCloudFailureNotice = 0; return }
+    // Keep retrying and keep saying so: a persistent failure must not go quiet
+    // after its first toast.
+    if (cloudFailureNoticeDue(lastCloudFailureNotice)) {
+      lastCloudFailureNotice = Date.now()
+      notify('云存档同步失败，稍后会重试。', false)
+    }
+    saveTimer ??= setTimeout(flushAutosave, 8_000)
   })
 }
 function scheduleSave() {
@@ -1338,11 +1349,13 @@ onBeforeUnmount(() => {
         </div>
         <div class="settings-row"><strong>环境音效</strong><button class="switch" :class="{ on: soundOn }" role="switch" :aria-checked="soundOn" aria-label="环境音效" @click="toggleSound"><i></i></button></div>
         <div class="settings-row"><strong>操作指引</strong><button class="secondary-button" @click="openTutorial"><GameIcon name="compass" :size="16" />重新查看</button></div>
+        <div class="settings-row"><strong>存档位置</strong><span>{{ saveLocationLabel }}</span></div>
         <div v-if="cloudSaveFailure" class="settings-row diagnostic-row">
           <strong>云存档诊断</strong>
           <small>最近一次云存档读取或同步失败的信息，不包含存档内容。可截图或复制后反馈。</small>
           <textarea ref="cloudSaveDiagnosticRef" class="save-diagnostic" :value="cloudSaveDiagnostic" readonly rows="7" aria-label="云存档失败诊断信息"></textarea>
           <button class="secondary-button full" @click="copyCloudSaveDiagnostic">复制诊断信息</button>
+          <button class="secondary-button full" @click="clearCloudSaveFailure">清除诊断信息</button>
         </div>
         <button class="restart-button" @click="dialog = 'restart'"><GameIcon name="restart" :size="16" />重新开始</button>
         <small class="modal-footnote">当前版本 {{ gameVersion }}</small>

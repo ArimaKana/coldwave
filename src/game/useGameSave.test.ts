@@ -183,6 +183,36 @@ describe('Toy game saves', () => {
     })
   })
 
+  it('keeps the latest cloud failure across sessions until it is cleared', async () => {
+    const { sdk, open } = cloudStorage()
+    const first = useGameSave(false, open)
+    await first.initialize()
+    sdk.setCloudStorage.mockRejectedValueOnce(new Error('Offline'))
+    first.game.started = true
+    expect(await first.save()).toBe(false)
+    const failure = first.cloudSaveFailure.value
+    expect(failure).toMatchObject({ operation: 'autosave', errorMessage: 'Offline' })
+
+    const second = useGameSave(false, open)
+    expect(second.cloudSaveFailure.value).toEqual(failure)
+    second.clearCloudSaveFailure()
+    expect(second.cloudSaveFailure.value).toBeNull()
+    expect(useGameSave(false, open).cloudSaveFailure.value).toBeNull()
+  })
+
+  it('marks only a session that fell back after a failed cloud read as degraded', async () => {
+    const { sdk, open } = cloudStorage()
+    sdk.getCloudStorage.mockRejectedValueOnce(new Error('Not logged in'))
+    const failed = useGameSave(false, open)
+    expect(failed.degraded.value).toBe(false)
+    expect(await failed.initialize()).toBe(false)
+    expect(failed.degraded.value).toBe(true)
+
+    const standalone = useGameSave(false, async () => undefined)
+    expect(await standalone.initialize()).toBe(true)
+    expect(standalone.degraded.value).toBe(false)
+  })
+
   it('saves an empty cloud slot only after game progress changes and coalesces changes during a write', async () => {
     const { sdk, open, items, store } = cloudStorage()
     const session = useGameSave(false, open)

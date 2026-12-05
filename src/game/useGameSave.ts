@@ -1,6 +1,7 @@
 import { reactive, ref } from 'vue'
 import { getToyCloudStorage } from '../platform/toy'
 import { createCloudGameStore, describeCloudSaveError, type CloudSaveFailure, type CloudSaveFailureReporter } from './cloudSave'
+import { readCloudSaveFailure, writeCloudSaveFailure } from './cloudDiagnostics'
 import { createGame } from './engine'
 import { createGameSaver, loadGame, readLocalSave, serializeSave } from './persistence'
 import type { GameState } from './types'
@@ -17,7 +18,9 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
   const restored = ref(false)
   const recovered = ref(false)
   const mode = ref<SaveMode>('checking')
-  const cloudSaveFailure = ref<CloudSaveFailure | null>(null)
+  const cloudSaveFailure = ref<CloudSaveFailure | null>(readCloudSaveFailure())
+  // True when this session fell back to local saves after the cloud failed to open or read.
+  const degraded = ref(false)
   let cloud: ReturnType<typeof createCloudGameStore> | undefined
   let saveLocal: (() => boolean) | undefined
   let savedProgress = ''
@@ -42,6 +45,7 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
   async function initialize(): Promise<boolean> {
     const report: CloudSaveFailureReporter = (failure, error) => {
       cloudSaveFailure.value = failure
+      writeCloudSaveFailure(failure)
       console.error(`[coldwave] 云存档${failure.operation === 'load' ? '读取' : '写入'}失败`, failure, error)
     }
     let store: ReturnType<typeof createCloudGameStore> | undefined
@@ -75,9 +79,15 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
           chunks: null,
         }, error)
       }
+      degraded.value = true
       useLocal()
       return false
     }
+  }
+
+  function clearCloudSaveFailure() {
+    cloudSaveFailure.value = null
+    writeCloudSaveFailure(null)
   }
 
   function saveCloud(store: ReturnType<typeof createCloudGameStore>): Promise<boolean> {
@@ -104,5 +114,5 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
     return nextWrite
   }
 
-  return { game, mode, restored, recovered, cloudSaveFailure, initialize, save }
+  return { game, mode, restored, recovered, degraded, cloudSaveFailure, clearCloudSaveFailure, initialize, save }
 }

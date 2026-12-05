@@ -72,11 +72,13 @@ export interface CloudMarker {
 }
 
 const MARKER_HEAD = /^(gzip|json):([1-9]\d?)$/
-const MARKER_ENTRY = /^([a-z]+)=([A-Za-z0-9_-]{1,64})$/
+const MARKER_ENTRY = /^([a-z][a-z0-9]*)=([^;]{1,128})$/
 
 // A marker is `<format>:<count>` with an optional `;key=value` tail. Markers
 // written before the tail existed still read, and unknown keys are ignored so
-// a later version can add metadata without breaking this one.
+// a later version can add metadata without breaking this one. A value may hold
+// anything but the `;` separator, bounded to keep the marker far inside the
+// 1024-byte value limit.
 export function parseCloudMarker(value: unknown): CloudMarker | null {
   if (typeof value !== 'string') return null
   const [head, ...tail] = value.split(';')

@@ -35,17 +35,21 @@ describe('cloud save marker', () => {
     expect(parseCloudMarker('json:12;r=abc-123;t=1796480000000')).toEqual({
       format: 'json', count: 12, meta: { r: 'abc-123', t: '1796480000000' },
     })
+    expect(parseCloudMarker('gzip:3;l=Zm9vLmJhcg==;v2=1')).toEqual({
+      format: 'gzip', count: 3, meta: { l: 'Zm9vLmJhcg==', v2: '1' },
+    })
   })
 
   it.each([
-    'gzip:0', 'gzip:64', 'gzip:5;', 'gzip:5;r=', 'gzip:5;R=1', 'gzip:5;r=a b', 'gzip:5:1', 'deflate:5', 5, null,
+    'gzip:0', 'gzip:64', 'gzip:5;', 'gzip:5;r=', 'gzip:5;R=1', 'gzip:5;=a', 'gzip:5;1r=a',
+    `gzip:5;r=${'x'.repeat(129)}`, 'gzip:5:1', 'deflate:5', 5, null,
   ])('rejects a marker it cannot read (%j)', value => {
     expect(parseCloudMarker(value)).toBeNull()
   })
 
   it('reads a marker with metadata keys it does not know', async () => {
     const items = legacyItems(raw(9))
-    items[SAVE_KEY] = `${items[SAVE_KEY]};t=1796480000000;l=abc`
+    items[SAVE_KEY] = `${items[SAVE_KEY]};t=1796480000000;l=Zm9vLmJhcg==`
     expect(await createCloudGameStore(cloudStorage(items).sdk, false).load()).toMatchObject({ day: 9 })
   })
 })

@@ -9,6 +9,12 @@ function gameAt(day: number, cheatMode = false) {
   return { ...createGame(cheatMode), started: true, day }
 }
 
+function bulky(day: number) {
+  const game = gameAt(day)
+  game.logs[0]!.text = Array.from({ length: 3000 }, (_, i) => String.fromCharCode(0x4e00 + (i * 7919) % 2000)).join('')
+  return game
+}
+
 function cloudStorage() {
   const items: Record<string, string> = {}
   const sdk = {
@@ -137,6 +143,44 @@ describe('Toy game saves', () => {
     expect(session.save()).toBe(true)
     expect(loadGame().state.day).toBe(4)
     expect(sdk.setCloudStorage).not.toHaveBeenCalled()
+  })
+
+  it('records a read failure in the diagnostics when the cloud read rejects', async () => {
+    const { sdk, open } = cloudStorage()
+    const cause = Object.assign(new Error('Not logged in'), { type: 'unauthorized', code: 401 })
+    sdk.getCloudStorage.mockRejectedValueOnce(cause)
+    const session = useGameSave(false, open)
+    expect(await session.initialize()).toBe(false)
+    expect(session.mode.value).toBe('local')
+    const failure = session.cloudSaveFailure.value
+    expect(failure).toMatchObject({
+      operation: 'load', errorName: 'Error', errorMessage: 'Not logged in',
+      errorType: 'unauthorized', errorCode: 401, format: null, rawBytes: null, payloadBytes: null, chunks: null,
+    })
+    expect(formatCloudSaveFailure(failure!)).toContain('云存档读取')
+    expect(console.error).toHaveBeenCalledWith('[coldwave] 云存档读取失败', failure, cause)
+  })
+
+  it('records a read failure when the SDK never opens', async () => {
+    const session = useGameSave(false, async () => { throw new Error('SDK load failed') })
+    expect(await session.initialize()).toBe(false)
+    expect(session.mode.value).toBe('local')
+    expect(session.cloudSaveFailure.value).toMatchObject({
+      operation: 'load', errorName: 'Error', errorMessage: 'SDK load failed', format: null, chunks: null,
+    })
+  })
+
+  it('records the stored format and chunk count when the cloud data is incomplete', async () => {
+    const { open, items, store } = cloudStorage()
+    await store.save(serializeSave(bulky(3)))
+    expect(Object.keys(items).length).toBeGreaterThan(2)
+    delete items[`${SAVE_KEY}-2`]
+    const session = useGameSave(false, open)
+    expect(await session.initialize()).toBe(false)
+    expect(session.cloudSaveFailure.value).toMatchObject({
+      operation: 'load', errorMessage: '云存档数据不完整。', format: 'gzip', rawBytes: null,
+      chunks: Number(items[SAVE_KEY]!.split(':')[1]),
+    })
   })
 
   it('saves an empty cloud slot only after game progress changes and coalesces changes during a write', async () => {

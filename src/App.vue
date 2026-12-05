@@ -1340,7 +1340,7 @@ onBeforeUnmount(() => {
         <div class="settings-row"><strong>操作指引</strong><button class="secondary-button" @click="openTutorial"><GameIcon name="compass" :size="16" />重新查看</button></div>
         <div v-if="cloudSaveFailure" class="settings-row diagnostic-row">
           <strong>云存档诊断</strong>
-          <small>最近一次同步失败的信息，不包含存档内容。可截图或复制后反馈。</small>
+          <small>最近一次云存档读取或同步失败的信息，不包含存档内容。可截图或复制后反馈。</small>
           <textarea ref="cloudSaveDiagnosticRef" class="save-diagnostic" :value="cloudSaveDiagnostic" readonly rows="7" aria-label="云存档失败诊断信息"></textarea>
           <button class="secondary-button full" @click="copyCloudSaveDiagnostic">复制诊断信息</button>
         </div>

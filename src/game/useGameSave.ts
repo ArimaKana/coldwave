@@ -1,6 +1,6 @@
 import { reactive, ref } from 'vue'
 import { getToyCloudStorage } from '../platform/toy'
-import { createCloudGameStore, type CloudSaveFailure } from './cloudSave'
+import { createCloudGameStore, describeCloudSaveError, type CloudSaveFailure, type CloudSaveFailureReporter } from './cloudSave'
 import { createGame } from './engine'
 import { createGameSaver, loadGame, readLocalSave, serializeSave } from './persistence'
 import type { GameState } from './types'
@@ -40,13 +40,15 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
   }
 
   async function initialize(): Promise<boolean> {
+    const report: CloudSaveFailureReporter = (failure, error) => {
+      cloudSaveFailure.value = failure
+      console.error(`[coldwave] 云存档${failure.operation === 'load' ? '读取' : '写入'}失败`, failure, error)
+    }
+    let store: ReturnType<typeof createCloudGameStore> | undefined
     try {
       const sdk = await openCloud()
       if (!sdk) { useLocal(); return true }
-      const store = createCloudGameStore(sdk, cheatMode, (failure, error) => {
-        cloudSaveFailure.value = failure
-        console.error('[coldwave] 云存档写入失败', failure, error)
-      })
+      store = createCloudGameStore(sdk, cheatMode, report)
       const cloudSave = await store.load()
       cloud = store
       if (cloudSave) {
@@ -60,7 +62,19 @@ export function useGameSave(cheatMode: boolean, openCloud = getToyCloudStorage) 
       savedProgress = gameProgress(game)
       mode.value = 'cloud'
       return true
-    } catch {
+    } catch (error) {
+      // The store reports its own read failures; an SDK that never opened has none.
+      if (!store) {
+        report({
+          at: new Date().toISOString(),
+          operation: 'load',
+          ...describeCloudSaveError(error),
+          format: null,
+          rawBytes: null,
+          payloadBytes: null,
+          chunks: null,
+        }, error)
+      }
       useLocal()
       return false
     }

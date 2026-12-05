@@ -12,8 +12,6 @@ const emit = defineEmits<{
   applyColor: [room: Room, surface: RoomSurface, color: string | null, silent?: boolean]
   focus: [room: Room]
   removeWall: [room: Room, side: Direction]
-  back: []
-  close: []
 }>()
 const selectedKey = ref(roomKey(withFloor({ x: 0, z: 0 }, props.activeFloor ?? 1)))
 const room = computed(() => props.rooms.find(item => roomKey(item) === selectedKey.value) ?? props.rooms[0])
@@ -81,12 +79,7 @@ onBeforeUnmount(() => clearTimeout(colorInputTimer))
 </script>
 
 <template>
-  <section id="build-catalog" class="build-tray finishes-tray" aria-label="房间装修" @pointerdown.stop @pointerup.stop @click.stop>
-    <header class="build-tray-head">
-      <div><strong>房间装修</strong><small>{{ panel === 'partitions' ? '免费打通隔墙' : '免费更换与改色' }}</small></div>
-      <button class="build-clear" @click="emit('back')">返回家具</button>
-      <button class="icon-button" aria-label="关闭装修" @click="emit('close')"><GameIcon name="close" :size="18" /></button>
-    </header>
+  <div>
     <div class="finish-controls">
       <div class="room-picker">
         <GameIcon name="shelter" :size="15" />
@@ -99,6 +92,7 @@ onBeforeUnmount(() => clearTimeout(colorInputTimer))
         <button v-for="item in panels" :key="item.id" :aria-pressed="panel === item.id" @click="panel = item.id">{{ item.name }}</button>
       </div>
     </div>
+    <p class="finish-hint">{{ panel === 'partitions' ? '免费打通隔墙' : '免费更换与改色' }}</p>
     <div v-if="panel === 'partitions'" class="partitions" role="group" aria-label="相邻隔墙">
       <button v-for="wall in partitions" :key="wall.side" type="button" :disabled="wall.removed" :aria-haspopup="wall.removed ? undefined : 'dialog'" @click="emit('removeWall', room, wall.side)">
         {{ wall.removed ? `${wall.name}已打通` : `打通${wall.name}隔墙` }}
@@ -129,13 +123,13 @@ onBeforeUnmount(() => clearTimeout(colorInputTimer))
         </label>
       </div>
     </div>
-  </section>
+  </div>
 </template>
 
 <style scoped>
-.finishes-tray { max-width: 590px; }
 .finish-controls, .room-picker, .surface-switch { display: flex; align-items: center; }
 .finish-controls { gap: 8px; justify-content: space-between; margin: 0 4px 8px; }
+.finish-hint { margin: 0 4px 6px; font-size: 11px; color: var(--muted); }
 .room-picker { min-width: 0; gap: 6px; font-size: 12px; color: var(--text); }
 .room-picker > svg { flex-shrink: 0; color: var(--muted); }
 .room-picker select { min-width: 0; min-height: 34px; font: inherit; color: inherit; background: transparent; border: 0; cursor: pointer; }

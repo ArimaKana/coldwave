@@ -88,7 +88,13 @@ const expansionTarget = ref<Room | null>(null)
 const wallTarget = ref<{ room: Room; side: Direction } | null>(null)
 const wallRemoval = computed(() => wallTarget.value ? roomWallRemovalCheck(game, wallTarget.value.room, wallTarget.value.side) : undefined)
 const buildCatalogOpen = ref(false)
-const decorating = ref(false)
+const buildTabs = [
+  { id: 'furniture', label: '家具', icon: 'bed' },
+  { id: 'finishes', label: '装修', icon: 'grid' },
+] as const
+type BuildTab = (typeof buildTabs)[number]['id']
+const buildTab = ref<BuildTab>('furniture')
+const decorating = computed(() => buildTab.value === 'finishes')
 const buildOpen = computed(() => buildCatalogOpen.value || !!selection.value)
 const sceneRef = ref<InstanceType<typeof ShelterScene>>()
 const sceneVersion = ref(0)
@@ -433,9 +439,12 @@ function setTab(value: Tab) {
     dialog.value = value
   }
 }
-function navigateShopTabs(event: KeyboardEvent) {
-  const index = shopTabs.findIndex(tab => tab.id === shopTab.value)
-  const count = shopTabs.length
+function navigateTabs(event: KeyboardEvent) {
+  const tablist = event.currentTarget as HTMLElement
+  const tabs = Array.from(tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+  const index = tabs.findIndex(tab => tab === event.target)
+  if (index < 0) return
+  const count = tabs.length
   let next: number
   switch (event.key) {
     case 'ArrowLeft': next = (index + count - 1) % count; break
@@ -445,9 +454,8 @@ function navigateShopTabs(event: KeyboardEvent) {
     default: return
   }
   event.preventDefault()
-  shopTab.value = shopTabs[next].id
-  const tablist = event.currentTarget as HTMLElement
-  tablist.querySelector<HTMLButtonElement>(`#shop-tab-${shopTab.value}`)?.focus()
+  tabs[next].click()
+  tabs[next].focus()
 }
 function start() {
   if (game.day === 1) game.seed = freshSeed()
@@ -608,10 +616,13 @@ async function loadPreviews() {
     await furniturePreviews(images => { previews.value = images })
   } catch { previewFailed.value = true }
 }
-function openFinishes() {
-  cancelPlacement()
-  selectedInspection.value = null
-  decorating.value = true
+function selectBuildTab(tab: BuildTab) {
+  if (tab === 'finishes') {
+    cancelPlacement()
+    selectedInspection.value = null
+    selectedPetId.value = null
+  }
+  buildTab.value = tab
 }
 function openWallRemoval(room: Room, side: Direction) {
   wallTarget.value = { room: { ...room }, side }
@@ -636,10 +647,11 @@ function applyRoomFinishColor(room: Room, surface: RoomSurface, color: string | 
 }
 watch(buildOpen, open => {
   if (open) void loadPreviews()
-  else decorating.value = false
+  else buildTab.value = 'furniture'
 })
 function openMilestones() { dialog.value = 'milestones'; void loadPreviews() }
 async function showFurniture(kind: BuildCatalogId) {
+  buildTab.value = 'furniture'
   buildCategory.value = BUILDINGS.find(b => b.id === kind)?.category ?? 'survival'
   dialog.value = null
   buildCatalogOpen.value = true
@@ -1011,19 +1023,27 @@ onBeforeUnmount(() => {
         <button v-if="!touchPlacing" class="icon-button" aria-label="旋转设施" :title="buildDef.layer === 'wall' ? '壁挂家具自动朝向室内' : '旋转 90°（R）'" :disabled="buildDef.layer === 'wall'" @click="rotateFurniture"><GameIcon name="rotate" :size="18" /></button>
         <button class="icon-button" aria-label="取消放置" title="取消放置 Esc" @click="cancelPlacement"><GameIcon name="close" :size="18" /></button>
       </div>
-      <RoomFinishes v-if="buildCatalogOpen && decorating" :rooms="game.rooms" :finishes="game.roomFinishes" :removed-walls="game.removedWalls" :floors="game.floors" :active-floor="activeFloor"
-        @focus="focusRoom" @apply="(room, id) => act(changeRoomFinish(game, room, id))" @apply-color="applyRoomFinishColor" @remove-wall="openWallRemoval" @back="decorating = false" @close="closeBuild" />
-      <section v-else-if="buildCatalogOpen" id="build-catalog" class="build-tray" :class="{ placing: !!selection, 'touch-placing': touchPlacing }" aria-label="建造目录" @pointerdown.stop @pointerup.stop @click.stop>
+      <section v-if="buildCatalogOpen" id="build-catalog" class="build-tray" :class="{ placing: !!selection, 'touch-placing': touchPlacing }" aria-label="建造目录" @pointerdown.stop @pointerup.stop @click.stop>
         <header class="build-tray-head">
-          <div><strong>{{ buildDef ? buildDef.name : '建造' }}<span v-if="buildDef && buildDef.layer !== 'wall'"> · {{ rotation * 90 }}°</span></strong><small aria-live="polite" :class="{ danger: placementIssue }">{{ placementHint }}</small></div>
+          <div class="build-tabs" role="tablist" aria-label="建造类型" @keydown="navigateTabs">
+            <button v-for="tab in buildTabs" :id="`build-tab-${tab.id}`" :key="tab.id" type="button" role="tab"
+              :aria-selected="buildTab === tab.id" :aria-controls="`build-panel-${tab.id}`" :tabindex="buildTab === tab.id ? 0 : -1"
+              @click="selectBuildTab(tab.id)">
+              <GameIcon :name="tab.icon" :size="16" />{{ tab.label }}
+            </button>
+          </div>
+          <small v-if="!selection && !decorating" class="build-tray-hint">{{ placementHint }}</small>
           <button v-if="selection && !touchPlacing" class="icon-button" aria-label="旋转设施" title="旋转 90°（R）" :disabled="buildDef?.layer === 'wall'" @click="rotateFurniture"><GameIcon name="rotate" :size="18" /></button>
           <button v-if="selection" class="build-clear" aria-label="取消选中" @click="cancelPlacement">取消</button>
-          <button v-else class="build-clear" @click="openFinishes">房间装修</button>
-          <button class="icon-button" aria-label="关闭建造" @click="closeBuild"><GameIcon name="close" :size="18" /></button>
+          <button class="icon-button build-close" aria-label="关闭建造" @click="closeBuild"><GameIcon name="close" :size="18" /></button>
         </header>
-        <div class="build-categories" aria-label="家具分类"><button v-for="category in FURNITURE_CATEGORIES" :key="category.id" :class="{ active: buildCategory === category.id }" :aria-pressed="buildCategory === category.id" @click="buildCategory = category.id">{{ category.name }}</button></div>
-        <p v-if="previewFailed" class="preview-error">家具预览未能加载。<button @click="loadPreviews">重试</button></p>
-        <div class="build-tray-body">
+        <div id="build-panel-furniture" role="tabpanel" aria-labelledby="build-tab-furniture" :hidden="decorating">
+          <div v-if="buildDef" class="build-target">
+            <strong>{{ buildDef.name }}<span v-if="buildDef.layer !== 'wall'"> · {{ rotation * 90 }}°</span></strong>
+            <small aria-live="polite" :class="{ danger: placementIssue }">{{ placementHint }}</small>
+          </div>
+          <div class="build-categories" aria-label="家具分类"><button v-for="category in FURNITURE_CATEGORIES" :key="category.id" :class="{ active: buildCategory === category.id }" :aria-pressed="buildCategory === category.id" @click="buildCategory = category.id">{{ category.name }}</button></div>
+          <p v-if="previewFailed" class="preview-error">家具预览未能加载。<button @click="loadPreviews">重试</button></p>
           <div class="build-options" aria-label="可建造装置">
             <button v-for="b in visibleBuildings" :key="b.id" class="build-option" :class="{ chosen: selection === b.id, locked: !isFurnitureUnlocked(game, b.id) }" :data-building="b.id" :aria-pressed="selection === b.id" :aria-label="`选择${b.name}，占 ${b.sizeLabel} 格，${furnitureUnlockNote(game, b.id)}，${b.cost.credits} 回响、${b.cost.materials} 建材、${b.cost.actions} 行动`" :title="`${b.name} · ${b.effect} · ${b.sizeLabel} 格 · ${b.cost.actions} 行动 · ${furnitureUnlockNote(game, b.id)}`" :disabled="!isFurnitureUnlocked(game, b.id) || actions < b.cost.actions || credits < b.cost.credits || materials < b.cost.materials" @click="selectBuild(b.id)">
               <span class="build-option-top"><img v-if="previews[b.id]" :src="previews[b.id]" :alt="`${b.name}实物预览`" /><span v-else class="preview-loading">渲染中</span><span v-if="b.watts" class="watt-tag">{{ b.watts }}W</span><small>已建 {{ countBuilding(game, b.id) }}</small></span>
@@ -1046,6 +1066,10 @@ onBeforeUnmount(() => {
               <span v-if="!game.floorHeating" class="build-option-cost"><span><GameIcon name="credits" :size="12" />{{ floorHeatingCosts.credits }}</span><span><GameIcon name="materials" :size="12" />{{ floorHeatingCosts.materials }}</span><span><GameIcon name="action" :size="12" />{{ floorHeatingCosts.actions }}</span></span>
             </button>
           </div>
+        </div>
+        <div id="build-panel-finishes" role="tabpanel" aria-labelledby="build-tab-finishes" :hidden="!decorating">
+          <RoomFinishes v-if="decorating" :rooms="game.rooms" :finishes="game.roomFinishes" :removed-walls="game.removedWalls" :floors="game.floors" :active-floor="activeFloor"
+            @focus="focusRoom" @apply="(room, id) => act(changeRoomFinish(game, room, id))" @apply-color="applyRoomFinishColor" @remove-wall="openWallRemoval" />
         </div>
       </section>
       <FurnitureQuickActions v-if="placementPhase === 'review' && buildDef && furnitureAnchor && !modalOpen && !tutorialOpen" :anchor="furnitureAnchor" :label="buildDef.name" :placement="{ canRotate: buildDef.layer !== 'wall', canConfirm: hoverValid && !placementIssue }" @move="sceneRef?.movePreview()" @rotate="rotateFurniture" @confirm="sceneRef?.confirmPreview()" @close="cancelPlacement" />
@@ -1323,7 +1347,7 @@ onBeforeUnmount(() => {
         </template>
         <template v-if="dialog === 'shop'">
           <div class="shop-storage"><span>仓储 {{ stockUsed }} / {{ stockCap }}</span><button class="text-button" @click="setTab('stock')">去仓库出售<GameIcon name="arrow" :size="14" /></button></div>
-          <div class="shop-tabs" role="tablist" aria-label="商品分类" @keydown="navigateShopTabs">
+          <div class="shop-tabs" role="tablist" aria-label="商品分类" @keydown="navigateTabs">
             <button v-for="tab in shopTabs" :id="`shop-tab-${tab.id}`" :key="tab.id" type="button" role="tab"
               :aria-selected="shopTab === tab.id" :aria-controls="`shop-panel-${tab.id}`" :tabindex="shopTab === tab.id ? 0 : -1"
               @click="shopTab = tab.id">

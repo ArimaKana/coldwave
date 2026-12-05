@@ -14,6 +14,7 @@ import ResourceRecycling from './components/ResourceRecycling.vue'
 import RoomFinishes from './components/RoomFinishes.vue'
 import type { ScreenRect } from './ui/furnitureActions'
 import { petPortrait } from './ui/petPortrait'
+import { roomName } from './ui/roomName'
 import type { PlacementPhase } from './scene/touchPlacement'
 import type { SceneLayer } from './scene/landscape'
 import type { DragMode } from './scene/view'
@@ -21,7 +22,7 @@ import TutorialGuide from './components/TutorialGuide.vue'
 import { appearanceFor } from './game/appearance'
 import { BUILDINGS, FLOOR_HEATING, EQUIPMENT_DEFS, FURNITURE_CATEGORIES, GRID_DEPTH, GRID_WIDTH, MAX_BASEMENT_FLOORS, WORLD_ROOM_CAPACITY, PROFESSIONS, RESOURCE_DEFS } from './game/catalog'
 import { BASE_DAILY_ACTIONS, RESIDENTS_PER_ACTION, toggleAppliance, moveBuilding, rotateBuilding, recycleBuilding, recyclingIssue, recyclingValue, recycleResource, buyEquipment, buyResource, canPlace, capacity, changeFurnitureMaterial, changeRoomFinish, changeRoomFinishColor, choiceDisabled, countBuilding, createGame, dailyActions, dailyFood, dailyWater, digFloor, endDay, expansionCost, expansionDoorCheck, expandShelter, floorDigCost, freshSeed, fuelNeed, heal, indoorTemp, insulationCost, floorHeatingCost, installFloorHeating, isWinter, itemPrice, outdoorTemp, placeBuilding, population, previewDay, removeRoomWall, resolveEvent, rest, roomWallRemovalCheck, storageCapacity, storageUsed, upgradeInsulation, winterDay, workShift } from './game/engine'
-import type { RoomSurface } from './game/roomFinishes'
+import type { RoomDecorationMode, RoomDecorationSelection, RoomSurface } from './game/roomFinishes'
 import { DEFAULT_FURNITURE_MATERIAL, furnitureMaterialsFor } from './game/furnitureMaterials'
 import { availableActions, availableCredits, availableResource, constructionCost, isCheatEntry } from './game/cheats'
 import { useGameSave } from './game/useGameSave'
@@ -33,7 +34,7 @@ import { isPhoneDevice } from './platform/toy'
 import { loadTutorialProgress, saveTutorialProgress, type TutorialProgress } from './game/tutorial'
 import { createAudio } from './game/audio'
 import { FOLLOW_REWARD_CREDITS, useFollowReward } from './game/followReward'
-import { expansionPlots, floorOf, roomAt, roomsOnFloor, sameRoom, withFloor } from './game/layout'
+import { expansionPlots, floorOf, neighbor, roomAt, roomsOnFloor, sameRoom, withFloor } from './game/layout'
 import { WEATHER, weatherForDay } from './game/weather'
 import { GENERATOR_WATTS, POWER_REASON, powerStatus } from './game/power'
 import { FINAL_UNLOCK_DAY, FURNITURE_MILESTONES, furnitureUnlockNote, isFurnitureUnlocked, nextFurnitureMilestone, survivedWinterDays, type BuildCatalogId } from './game/progression'
@@ -94,12 +95,19 @@ const buildTabs = [
 ] as const
 type BuildTab = (typeof buildTabs)[number]['id']
 const buildTab = ref<BuildTab>('furniture')
-const decorating = computed(() => buildTab.value === 'finishes')
+const decorating = computed(() => buildCatalogOpen.value && buildTab.value === 'finishes')
 const buildOpen = computed(() => buildCatalogOpen.value || !!selection.value)
 const sceneRef = ref<InstanceType<typeof ShelterScene>>()
 const sceneVersion = ref(0)
 const sceneLayer = ref<SceneLayer>('basement')
 const activeFloor = ref(1)
+const finishMode = ref<RoomDecorationMode>('floor')
+const selectedFinishRoom = shallowRef<Room>()
+const finishRoom = computed(() => {
+  const room = selectedFinishRoom.value
+  return room && floorOf(room) === activeFloor.value ? room : withFloor({ x: 0, z: 0 }, activeFloor.value)
+})
+const decorationSelection = computed<RoomDecorationSelection | null>(() => decorating.value ? { room: finishRoom.value, mode: finishMode.value } : null)
 const cameraDragMode = ref<DragMode>('pan')
 const selection = ref<BuildingKind | null>(null)
 const movingUid = ref<string>()
@@ -624,6 +632,15 @@ function selectBuildTab(tab: BuildTab) {
   }
   buildTab.value = tab
 }
+function focusFinishRoom(room: Room) {
+  selectedFinishRoom.value = room
+  focusRoom(room)
+}
+function selectDecorationTarget(room: Room, side?: Direction) {
+  if (!decorating.value || modalOpen.value || tutorialOpen.value) return
+  selectedFinishRoom.value = room
+  if (side) openWallRemoval(room, side)
+}
 function openWallRemoval(room: Room, side: Direction) {
   wallTarget.value = { room: { ...room }, side }
   dialog.value = 'removeWall'
@@ -647,7 +664,11 @@ function applyRoomFinishColor(room: Room, surface: RoomSurface, color: string | 
 }
 watch(buildOpen, open => {
   if (open) void loadPreviews()
-  else buildTab.value = 'furniture'
+  else {
+    buildTab.value = 'furniture'
+    finishMode.value = 'floor'
+    selectedFinishRoom.value = undefined
+  }
 })
 function openMilestones() { dialog.value = 'milestones'; void loadPreviews() }
 async function showFurniture(kind: BuildCatalogId) {
@@ -673,7 +694,8 @@ function showSceneLayer(layer: SceneLayer) {
 }
 function showFloor(floor: number) {
   const nextFloor = Math.max(1, Math.min(game.floors, Math.floor(floor)))
-  closeBuild()
+  if (!decorating.value) closeBuild()
+  else if (nextFloor !== activeFloor.value) selectedFinishRoom.value = undefined
   selectedInspection.value = null
   selectedPetId.value = null
   activeFloor.value = nextFloor
@@ -987,9 +1009,15 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-shell" :class="{ winter: cold }" @contextmenu="preventGameContextMenu">
-    <main class="game-layout" :class="{ 'build-mode': buildOpen }" :inert="modalOpen || tutorialOpen || !!activeRaid || undefined" @pointerdown.capture="touchInput = $event.pointerType === 'touch'">
+    <main class="game-layout" :class="{ 'build-mode': buildOpen, 'decoration-mode': decorating }" :inert="modalOpen || tutorialOpen || !!activeRaid || undefined" @pointerdown.capture="touchInput = $event.pointerType === 'touch'">
       <section class="world-view" aria-label="避难所场景">
-        <ShelterScene v-if="!waitingForQuality && !checkingSave" :key="sceneVersion" ref="sceneRef" :game="game" :selection="selection" :selected-uid="selectedInspection" :selected-pet-id="selectedPetId" :moving-uid="movingUid" :rotation="rotation" :grid="grid" :quality="graphicsQuality" :interactive="!modalOpen && !tutorialOpen" :suspended="!!activeRaid" :layer="sceneLayer" :floor="activeFloor" :community-winter="cold" :regions="surfaceRegions" :drag-mode="cameraDragMode" @hover="onHover" @place="place" @player-move="syncPlayerPosition" @inspect="inspect" @inspect-pet="inspectPet" @furniture-anchor="furnitureAnchor = $event" @pet-anchor="petAnchor = $event" @placement-phase="placementPhase = $event" @expand="expandAt" @select-region="openSurfaceRegion" @region-markers="regionMarkers = $event" />
+        <ShelterScene v-if="!waitingForQuality && !checkingSave" :key="sceneVersion" ref="sceneRef"
+          :game="game" :selection="selection" :decoration="decorationSelection" :selected-uid="selectedInspection" :selected-pet-id="selectedPetId"
+          :moving-uid="movingUid" :rotation="rotation" :grid="grid" :quality="graphicsQuality" :interactive="!modalOpen && !tutorialOpen"
+          :suspended="!!activeRaid" :layer="sceneLayer" :floor="activeFloor" :community-winter="cold" :regions="surfaceRegions" :drag-mode="cameraDragMode"
+          @hover="onHover" @place="place" @player-move="syncPlayerPosition" @inspect="inspect" @inspect-pet="inspectPet"
+          @furniture-anchor="furnitureAnchor = $event" @pet-anchor="petAnchor = $event" @placement-phase="placementPhase = $event"
+          @expand="expandAt" @select-decoration-target="selectDecorationTarget" @select-region="openSurfaceRegion" @region-markers="regionMarkers = $event" />
         <div v-if="sceneLayer === 'surface' && !modalOpen" class="surface-region-layer" :aria-label="cold ? '可探索区域' : '招工地点'">
           <button v-for="marker in regionMarkers" v-show="marker.visible" :key="marker.location.id" class="surface-region-marker"
             :style="{ left: `${marker.x}px`, top: `${marker.y}px` }" :aria-label="cold ? `探索${marker.location.name}` : `${marker.location.name}${marker.label} 回响`" @click.stop="openSurfaceRegion(marker.location.id)">
@@ -1068,8 +1096,8 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div id="build-panel-finishes" role="tabpanel" aria-labelledby="build-tab-finishes" :hidden="!decorating">
-          <RoomFinishes v-if="decorating" :rooms="game.rooms" :finishes="game.roomFinishes" :removed-walls="game.removedWalls" :floors="game.floors" :active-floor="activeFloor"
-            @focus="focusRoom" @apply="(room, id) => act(changeRoomFinish(game, room, id))" @apply-color="applyRoomFinishColor" @remove-wall="openWallRemoval" />
+          <RoomFinishes v-if="decorating" v-model:panel="finishMode" :rooms="game.rooms" :room="finishRoom" :finishes="game.roomFinishes" :removed-walls="game.removedWalls" :floors="game.floors"
+            @focus="focusFinishRoom" @apply="(room, id) => act(changeRoomFinish(game, room, id))" @apply-color="applyRoomFinishColor" @remove-wall="openWallRemoval" />
         </div>
       </section>
       <FurnitureQuickActions v-if="placementPhase === 'review' && buildDef && furnitureAnchor && !modalOpen && !tutorialOpen" :anchor="furnitureAnchor" :label="buildDef.name" :placement="{ canRotate: buildDef.layer !== 'wall', canConfirm: hoverValid && !placementIssue }" @move="sceneRef?.movePreview()" @rotate="rotateFurniture" @confirm="sceneRef?.confirmPreview()" @close="cancelPlacement" />
@@ -1450,6 +1478,7 @@ onBeforeUnmount(() => {
       <template v-else-if="dialog === 'removeWall'">
         <button class="modal-close icon-button" aria-label="关闭打通隔墙确认" @click="dialog = null"><GameIcon name="close" /></button>
         <h2 id="modal-title">打通这面隔墙？</h2>
+        <p v-if="wallTarget" class="modal-story small">{{ roomName(wallTarget.room, game.floors) }} ↔ {{ roomName(neighbor(wallTarget.room, wallTarget.side), game.floors) }}</p>
         <p id="wall-removal-note" class="modal-story small">隔墙将永久拆除。原门口可以摆放家具，家具也可以跨过原来的墙线。</p>
         <p v-if="wallRemoval?.message" class="modal-story small danger" role="alert">{{ wallRemoval.message }}</p>
         <div class="modal-actions">

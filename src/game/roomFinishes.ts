@@ -15,6 +15,11 @@ export const ROOM_STYLES = [
 type RoomStyle = typeof ROOM_STYLES[number]
 export type RoomSurface = RoomStyle['surface']
 export type RoomStyleId = RoomStyle['id']
+export type RoomDecorationMode = RoomSurface | 'partitions'
+export interface RoomDecorationSelection {
+  room: Room
+  mode: RoomDecorationMode
+}
 export interface RoomFinishColorPreset {
   id: string
   name: string

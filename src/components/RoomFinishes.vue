@@ -1,28 +1,38 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { floorOf, isWallRemoved, roomKey, sharedWallSides, withFloor } from '../game/layout'
-import { DEFAULT_FINISHES, finishColorKey, ROOM_FINISH_COLORS, ROOM_STYLES, styleDefaultColor, type FinishesByRoom, type RoomStyleId, type RoomSurface } from '../game/roomFinishes'
+import { computed, onBeforeUnmount } from 'vue'
+import { isWallRemoved, roomKey, sharedWallSides } from '../game/layout'
+import { DEFAULT_FINISHES, finishColorKey, ROOM_FINISH_COLORS, ROOM_STYLES, styleDefaultColor, type FinishesByRoom, type RoomDecorationMode, type RoomStyleId, type RoomSurface } from '../game/roomFinishes'
 import type { Direction, Room } from '../game/types'
 import { finishTile } from '../scene/finishPatterns'
+import { roomName } from '../ui/roomName'
 import GameIcon from './GameIcon.vue'
 
-const props = defineProps<{ rooms: Room[]; finishes: FinishesByRoom; removedWalls: string[]; floors?: number; activeFloor?: number }>()
+const props = defineProps<{ rooms: Room[]; room: Room; finishes: FinishesByRoom; removedWalls: string[]; floors: number }>()
+const panel = defineModel<RoomDecorationMode>('panel', { required: true })
 const emit = defineEmits<{
   apply: [room: Room, style: RoomStyleId]
   applyColor: [room: Room, surface: RoomSurface, color: string | null, silent?: boolean]
   focus: [room: Room]
   removeWall: [room: Room, side: Direction]
 }>()
-const selectedKey = ref(roomKey(withFloor({ x: 0, z: 0 }, props.activeFloor ?? 1)))
-const room = computed(() => props.rooms.find(item => roomKey(item) === selectedKey.value) ?? props.rooms[0])
-const panels = [{ id: 'floor', name: '地板' }, { id: 'wallpaper', name: '墙纸' }, { id: 'partitions', name: '隔墙' }] as const
-const panel = ref<(typeof panels)[number]['id']>('floor')
+const selectedKey = computed({
+  get: () => roomKey(props.room),
+  set: key => {
+    const room = props.rooms.find(item => roomKey(item) === key)
+    if (room) emit('focus', room)
+  },
+})
+const panels = {
+  floor: { name: '地板', hint: '点场景里的房间选定地板 · 免费更换与改色' },
+  wallpaper: { name: '墙纸', hint: '点场景里的房间或墙面选定墙纸 · 免费更换与改色' },
+  partitions: { name: '隔墙', hint: '点场景里的隔墙 · 确认后免费打通' },
+}
 const surface = computed<RoomSurface>(() => panel.value === 'partitions' ? 'floor' : panel.value)
 const partitionNames = { north: '北侧', east: '东侧', south: '南侧', west: '西侧' }
-const partitions = computed(() => sharedWallSides(props, room.value).map(side => ({
-  side, name: partitionNames[side], removed: isWallRemoved(props, room.value, side),
+const partitions = computed(() => sharedWallSides(props, props.room).map(side => ({
+  side, name: partitionNames[side], removed: isWallRemoved(props, props.room, side),
 })))
-const installed = computed(() => props.finishes[roomKey(room.value)] ?? DEFAULT_FINISHES)
+const installed = computed(() => props.finishes[selectedKey.value] ?? DEFAULT_FINISHES)
 const activeColor = computed(() => installed.value[finishColorKey(surface.value)])
 const colorPresets = computed(() => ROOM_FINISH_COLORS[surface.value])
 const isCustomColor = computed(() => !!activeColor.value && !colorPresets.value.some(c => c.hex === activeColor.value))
@@ -47,12 +57,12 @@ function sampleImage(id: RoomStyleId, color?: string) {
 function selectColor(color: string | null) {
   clearTimeout(colorInputTimer)
   if ((activeColor.value ?? null) === color) return
-  emit('applyColor', room.value, surface.value, color, false)
+  emit('applyColor', props.room, surface.value, color, false)
 }
 
 function onCustomColorInput(event: Event) {
   const value = (event.target as HTMLInputElement).value.toLowerCase()
-  const targetRoom = room.value
+  const targetRoom = props.room
   const targetSurface = surface.value
   clearTimeout(colorInputTimer)
   colorInputTimer = setTimeout(() => {
@@ -63,18 +73,9 @@ function onCustomColorInput(event: Event) {
 function onCustomColorChange(event: Event) {
   clearTimeout(colorInputTimer)
   const value = (event.target as HTMLInputElement).value.toLowerCase()
-  emit('applyColor', room.value, surface.value, value, false)
+  emit('applyColor', props.room, surface.value, value, false)
 }
 
-function roomName(item: Room) {
-  const floor = floorOf(item)
-  const label = !item.x && !item.z
-    ? ((props.floors ?? 1) > 1 ? '主室' : '地下主室')
-    : [item.z && `${item.z < 0 ? '北' : '南'} ${Math.abs(item.z)}`, item.x && `${item.x < 0 ? '西' : '东'} ${Math.abs(item.x)}`].filter(Boolean).join(' · ')
-  return (props.floors ?? 1) > 1 ? `地下${floor}层 · ${label}` : label
-}
-
-watch(room, value => emit('focus', value), { immediate: true })
 onBeforeUnmount(() => clearTimeout(colorInputTimer))
 </script>
 
@@ -84,15 +85,15 @@ onBeforeUnmount(() => clearTimeout(colorInputTimer))
       <div class="room-picker">
         <GameIcon name="shelter" :size="15" />
         <select v-if="rooms.length > 1" v-model="selectedKey" aria-label="装修房间">
-          <option v-for="item in rooms" :key="roomKey(item)" :value="roomKey(item)">{{ roomName(item) }}</option>
+          <option v-for="item in rooms" :key="roomKey(item)" :value="roomKey(item)">{{ roomName(item, floors) }}</option>
         </select>
-        <span v-else>{{ roomName(room) }}</span>
+        <span v-else>{{ roomName(room, floors) }}</span>
       </div>
       <div class="surface-switch" role="group" aria-label="装修部位">
-        <button v-for="item in panels" :key="item.id" :aria-pressed="panel === item.id" @click="panel = item.id">{{ item.name }}</button>
+        <button v-for="(item, mode) in panels" :key="mode" :aria-pressed="panel === mode" @click="panel = mode">{{ item.name }}</button>
       </div>
     </div>
-    <p class="finish-hint">{{ panel === 'partitions' ? '免费打通隔墙' : '免费更换与改色' }}</p>
+    <p class="finish-hint">{{ panels[panel].hint }}</p>
     <div v-if="panel === 'partitions'" class="partitions" role="group" aria-label="相邻隔墙">
       <button v-for="wall in partitions" :key="wall.side" type="button" :disabled="wall.removed" :aria-haspopup="wall.removed ? undefined : 'dialog'" @click="emit('removeWall', room, wall.side)">
         {{ wall.removed ? `${wall.name}已打通` : `打通${wall.name}隔墙` }}

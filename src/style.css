@@ -65,6 +65,14 @@ button, strong { font-variant-numeric: tabular-nums; }
   .scene-layer-switch { max-height: calc(100dvh - 130px); gap: 2px; }
   .scene-layer-switch button, .dig-floor-button { min-height: 29px; padding: 0 9px; font-size: 10px; }
 }
+@media (max-width: 1024px) and (orientation: portrait), (max-width: 1024px) and (min-height: 551px) {
+  .decoration-mode .scene-mode-panel { top: calc(env(safe-area-inset-top) + 110px); bottom: auto; flex-direction: row; max-width: calc(100% - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right))); }
+  .decoration-mode .scene-layer-switch { flex-direction: row; max-height: none; overflow-x: auto; overscroll-behavior-x: contain; }
+  .decoration-mode .dig-floor-button { flex-shrink: 0; }
+}
+@media (orientation: landscape) and (min-width: 900px) and (max-width: 1024px) and (min-height: 551px) {
+  .decoration-mode .scene-mode-panel { top: calc(env(safe-area-inset-top) + 68px); }
+}
 .scene-state { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 14px; background: #0e2034; color: var(--accent); padding: 30px; text-align: center; }
 .scene-state small, .scene-state p { color: var(--muted); max-width: 360px; line-height: 1.7; }
 .scene-state > svg { animation: loading-spin 12s linear infinite; }

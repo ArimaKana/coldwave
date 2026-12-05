@@ -80,6 +80,7 @@ function wall(parent: Model.Group, room: Room, side: Direction, door: boolean, s
   }
   finishes.addWallpaper(root, room, inside, front)
   if (shared) finishes.addWallpaper(root, neighbor(room, side), adjoining, false)
+  finishes.registerWall(root, room, side, shared)
   parent.add(root)
 }
 

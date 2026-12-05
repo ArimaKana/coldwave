@@ -1,4 +1,5 @@
 import * as Model from './model'
+import { mergeGeometries } from './model/geometry'
 import { FogMode, ShadowResolution, ShadowType } from '@galacean/engine-core'
 import { createViewport } from './galacean/viewport'
 import { OrthoView, PanControls, Picker, type DragMode } from './view'
@@ -18,7 +19,8 @@ import { PET_DEFS } from '../game/pets'
 
 import { buildHouseSteps, buildFloorGrid } from './house'
 import { outerWallVisible } from './cabin'
-import { buildingsOnFloor, floorOf, hasRoom, neighbor, removedWallsOnFloor, roomAt, roomsOnFloor, withFloor } from '../game/layout'
+import { buildingsOnFloor, floorOf, hasRoom, neighbor, OFFSETS, removedWallsOnFloor, roomAt, roomsOnFloor, withFloor } from '../game/layout'
+import type { RoomDecorationSelection } from '../game/roomFinishes'
 import { weatherForDay, type Weather } from '../game/weather'
 import { PointerGesture } from './pointerGesture'
 import { TouchPlacement, type PlacementPhase } from './touchPlacement'
@@ -62,6 +64,7 @@ interface Callbacks {
   petAnchor?: (anchor: ScreenRect | null) => void
   placementPhase?: (phase: PlacementPhase) => void
   expand: (room: Room) => void
+  selectDecorationTarget?: (room: Room, side?: Direction) => void
   regions: () => SurfaceRegionAction[]
   selectRegion: (id: SurfaceLocationId) => void
   regionMarkers?: (markers: SurfaceRegionMarker[]) => void
@@ -89,6 +92,7 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
     const runningRotors: Model.Node[] = []
     const aquariums: Aquarium[] = []
     let selection: { kind: BuildingKind; rotation: FurnitureRotation; movingUid?: string } | null = null
+    let decoration: RoomDecorationSelection | null = null
     let showGrid = false
     let winter = isWinter(state)
     let weather = weatherForDay(state.day)
@@ -400,6 +404,21 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
     ghost.visible = false
     scene.add(ghost)
 
+    const outlineWidth = GRID_WIDTH - .32, outlineDepth = GRID_DEPTH - .32, outlineThickness = .08
+    const outlineGeometry = mergeGeometries([-1, 1].flatMap(sign => [
+      Model.plane(outlineWidth, outlineThickness).rotateX(-Math.PI / 2).translate(0, 0, sign * (outlineDepth - outlineThickness) / 2),
+      Model.plane(outlineThickness, outlineDepth - 2 * outlineThickness).rotateX(-Math.PI / 2).translate(sign * (outlineWidth - outlineThickness) / 2, 0, 0),
+    ]))!
+    const decorationOutline = new Model.Mesh(outlineGeometry, new Model.Unlit({ color: '#9fe4ff', fog: false, depthWrite: false }))
+    decorationOutline.visible = false
+    decorationOutline.renderOrder = 5
+    scene.add(decorationOutline)
+    function updateDecorationOutline() {
+      const room = decoration?.room
+      decorationOutline.visible = !!room && sceneLayer === 'basement' && floorOf(room) === activeFloor
+      if (room) decorationOutline.position.set(room.x * GRID_WIDTH, .515, room.z * GRID_DEPTH)
+    }
+
     let environment: ReturnType<typeof createLandscape>
     function syncExpansionMarkers() {
       disposeGroup(overlayScene, true)
@@ -473,6 +492,7 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
       preview.root.visible = basement
       hoverHighlight.root.visible = basement && hoverHighlight.active
       selectionHighlight.root.visible = basement && selectionHighlight.active
+      updateDecorationOutline()
       if (!basement) {
         grid.visible = false
         ghost.visible = false
@@ -594,6 +614,26 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
       const p = withFloor({ x: Math.floor(floor.x), z: Math.floor(floor.z) }, activeFloor)
       return hasRoom(current, roomAt(p)) ? p : null
     }
+    function decorationHit(tile: Position | null): { room: Room; side?: Direction } | undefined {
+      if (!decoration) return undefined
+      if (decoration.mode !== 'floor') {
+        const wall = cabinFinishes.pickWall(raycaster)
+        if (wall) {
+          if (decoration.mode === 'partitions') return wall.shared ? { room: wall.room, side: wall.side } : undefined
+          const { x, z } = raycaster.ray.direction
+          const offset = OFFSETS[wall.side]
+          // A shared wall carries each room's wallpaper on its own face.
+          const facingNeighbor = wall.shared && x * offset.x + z * offset.z < 0
+          return { room: facingNeighbor ? neighbor(wall.room, wall.side) : wall.room }
+        }
+      }
+      if (tile) return { room: roomAt(tile) }
+    }
+    function updateDecorationCursor(tile: Position | null) {
+      const target = controls.enabled && !gesture.active ? decorationHit(tile) : undefined
+      canvas.style.cursor = gesture.active ? 'grabbing' : target ? 'pointer' : 'grab'
+      canvas.title = target?.side ? '点击选择隔墙' : target ? '点击选择装修房间' : ''
+    }
     function surfaceRegionHit() {
       if (sceneLayer !== 'surface') return undefined
       const distance = raycaster.ray.intersectPlane(surfacePlane)
@@ -611,7 +651,12 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
       }
       gesture.move(event.pointerId, event.clientX, event.clientY)
       if (event.pointerType === 'touch' || placement.tile) return
-      hoverTile = roomTile(floorPoint(event))
+      const tile = roomTile(floorPoint(event))
+      if (decoration && sceneLayer === 'basement') {
+        updateDecorationCursor(tile)
+        return
+      }
+      hoverTile = tile
       const expansion = !selection && expansionHit()
       const surfaceRegion = surfaceRegionHit()
       refreshFurnitureHover(event, !!expansion)
@@ -652,7 +697,12 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
         return
       }
       gesture.end(event.pointerId, event.clientX, event.clientY)
-      floorPoint(event)
+      const floor = floorPoint(event)
+      if (decoration && sceneLayer === 'basement') {
+        if (event.pointerType !== 'touch') updateDecorationCursor(roomTile(floor))
+        else canvas.style.cursor = 'grab'
+        return
+      }
       refreshFurnitureHover(event, !!expansionHit())
       canvas.title = ''
       canvas.style.cursor = gesture.active ? 'grabbing' : selection ? 'crosshair' : hoveredPetId || hoveredUid || surfaceRegionHit() ? 'pointer' : 'grab'
@@ -670,6 +720,11 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
         return
       }
       const p = roomTile(floorPoint(event))
+      if (decoration) {
+        const target = decorationHit(p)
+        if (target) callbacks.selectDecorationTarget?.(target.room, target.side)
+        return
+      }
       if (!selection) {
         const room = expansionHit()
         if (room) { callbacks.expand(room); return }
@@ -905,6 +960,16 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
         hoveredUid = null
         refreshFurnitureHighlights()
         refreshGhost()
+      },
+      setDecoration(value: RoomDecorationSelection | null) {
+        const modeChanged = decoration?.mode !== value?.mode
+        decoration = value
+        if (modeChanged) {
+          interruptInput()
+          canvas.title = ''
+          canvas.style.cursor = 'grab'
+        }
+        updateDecorationOutline()
       },
       movePreview() { if (controls.enabled) { placement.arm(); refreshGhost() } },
       confirmPreview() {

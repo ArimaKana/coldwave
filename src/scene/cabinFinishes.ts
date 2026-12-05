@@ -3,8 +3,9 @@ import { mergeGeometries } from './model/geometry'
 import { GRID_DEPTH, GRID_WIDTH } from '../game/catalog'
 import { roomKey } from '../game/layout'
 import { DEFAULT_FINISHES, finishColorKey, type FinishesByRoom, type RoomSurface } from '../game/roomFinishes'
-import type { Room } from '../game/types'
+import type { Direction, Room } from '../game/types'
 import { pruneRoomFinishMaterials, roomFinishMaterial } from './interior'
+import type { Picker } from './view'
 
 export interface WallPatch { x: number; y: number; z: number; width: number; height: number }
 interface Surface {
@@ -13,6 +14,13 @@ interface Surface {
   parent: Model.Group
   geometry: () => Model.Geometry
   mesh?: Model.Mesh
+}
+interface CabinWall {
+  root: Model.Group
+  room: Room
+  side: Direction
+  shared: boolean
+  bounds?: Model.Bounds
 }
 
 function tiledPlane(width: number, height: number, offsetX = 0, offsetY = 0) {
@@ -28,6 +36,28 @@ function tiledPlane(width: number, height: number, offsetX = 0, offsetY = 0) {
 // a covering mesh, and switching swatches reuses its geometry.
 export class CabinFinishes {
   private surfaces: Surface[] = []
+  private walls: CabinWall[] = []
+
+  registerWall(root: Model.Group, room: Room, side: Direction, shared: boolean) {
+    this.walls.push({ root, room, side, shared })
+  }
+
+  pickWall(picker: Picker) {
+    let nearest: CabinWall | undefined
+    let distance = Infinity
+    for (const wall of this.walls) {
+      if (!wall.root.visible) continue
+      wall.bounds ??= new Model.Bounds().setFromObject(wall.root)
+      const entry = picker.ray.intersectBox(wall.bounds)
+      if (entry < 0 || entry >= distance) continue
+      const hit = picker.intersectObject(wall.root)[0]
+      if (hit && hit.distance < distance) {
+        nearest = wall
+        distance = hit.distance
+      }
+    }
+    return nearest
+  }
 
   addFloor(parent: Model.Group, room: Room) {
     this.surfaces.push({ room: roomKey(room), kind: 'floor', parent, geometry: () =>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue'
-import type { BuildingKind, FurnitureRotation, GameState, PetInteraction, Position, Room } from '../game/types'
+import type { BuildingKind, Direction, FurnitureRotation, GameState, PetInteraction, Position, Room } from '../game/types'
+import type { RoomDecorationSelection } from '../game/roomFinishes'
 import type { GraphicsQuality } from '../game/settings'
 import type { Shelter } from '../scene/shelter'
 import type { SceneLayer } from '../scene/landscape'
@@ -12,7 +13,7 @@ import { withFloor } from '../game/layout'
 import GameIcon from './GameIcon.vue'
 import { watchSceneState } from './sceneStateSync'
 
-const props = defineProps<{ game: GameState; selection: BuildingKind | null; selectedUid?: string | null; selectedPetId?: string | null; movingUid?: string; rotation: FurnitureRotation; grid: boolean; quality: GraphicsQuality; interactive: boolean; suspended: boolean; layer: SceneLayer; floor: number; communityWinter: boolean; regions: SurfaceRegionAction[]; dragMode?: DragMode }>()
+const props = defineProps<{ game: GameState; selection: BuildingKind | null; decoration: RoomDecorationSelection | null; selectedUid?: string | null; selectedPetId?: string | null; movingUid?: string; rotation: FurnitureRotation; grid: boolean; quality: GraphicsQuality; interactive: boolean; suspended: boolean; layer: SceneLayer; floor: number; communityWinter: boolean; regions: SurfaceRegionAction[]; dragMode?: DragMode }>()
 const emit = defineEmits<{
   hover: [position: Position | null, valid: boolean]
   place: [position: Position]
@@ -23,6 +24,7 @@ const emit = defineEmits<{
   petAnchor: [anchor: ScreenRect | null]
   placementPhase: [phase: PlacementPhase]
   expand: [room: Room]
+  selectDecorationTarget: [room: Room, side?: Direction]
   selectRegion: [id: SurfaceLocationId]
   regionMarkers: [markers: SurfaceRegionMarker[]]
 }>()
@@ -59,6 +61,7 @@ async function loadScene() {
       petAnchor: anchor => emit('petAnchor', anchor),
       placementPhase: phase => emit('placementPhase', phase),
       expand: direction => emit('expand', direction),
+      selectDecorationTarget: (room, side) => emit('selectDecorationTarget', room, side),
       regions: () => props.regions,
       selectRegion: id => emit('selectRegion', id),
       regionMarkers: markers => emit('regionMarkers', markers),
@@ -74,6 +77,7 @@ async function loadScene() {
     scene.setCommunityWinter(props.communityWinter)
     scene.setView(props.layer, props.floor)
     scene.setSelection(props.selection, props.rotation, props.movingUid)
+    scene.setDecoration(props.decoration)
     scene.setSelectedFurniture(props.selectedUid ?? null)
     scene.setSelectedPet(props.selectedPetId ?? null)
     scene.toggleGrid(props.grid)
@@ -87,6 +91,7 @@ async function loadScene() {
 onMounted(loadScene)
 watchSceneState(() => props.game, () => scene)
 watch(() => [props.selection, props.rotation, props.movingUid] as const, ([kind, rotation, movingUid]) => scene?.setSelection(kind, rotation, movingUid))
+watch(() => props.decoration, decoration => scene?.setDecoration(decoration))
 watch(() => props.selectedUid, uid => scene?.setSelectedFurniture(uid ?? null))
 watch(() => props.selectedPetId, petId => scene?.setSelectedPet(petId ?? null))
 watch(() => props.grid, value => scene?.toggleGrid(value))

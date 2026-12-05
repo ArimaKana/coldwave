@@ -119,7 +119,10 @@ describe('Toy SDK cloud storage adapter', () => {
     const { getToyCloudStorage } = await import('./toy')
     const cloud = (await getToyCloudStorage())!
     const stalled = expect(cloud.getCloudStorage()).rejects.toThrow('超时')
+    // The SDK's own budget is a 10s handshake plus a 10s request.
     await vi.advanceTimersByTimeAsync(12_000)
+    expect(vi.getTimerCount()).toBe(1)
+    await vi.advanceTimersByTimeAsync(13_000)
     await stalled
     expect(vi.getTimerCount()).toBe(0)
   })

@@ -2,6 +2,9 @@
 // Load on demand so standalone players can start without the SDK.
 export const TOY_SDK_URL = 'https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js'
 const TIMEOUT_MS = 12_000
+// The official SDK waits up to 10s for the parent handshake and another 10s for
+// the request itself. A shorter cap abandons a read that would still succeed.
+const CLOUD_READ_TIMEOUT_MS = 25_000
 
 interface AuthorRelationResponse {
   status: string
@@ -86,7 +89,7 @@ export async function getToyCloudStorage(): Promise<ToyCloudStorage | undefined>
   const { getCloudStorage, setCloudStorage } = sdk ?? {}
   if (typeof getCloudStorage !== 'function' || typeof setCloudStorage !== 'function') return
   return {
-    getCloudStorage: keys => withTimeout(getCloudStorage.call(sdk, keys), new Error('云存档读取超时。')),
+    getCloudStorage: keys => withTimeout(getCloudStorage.call(sdk, keys), new Error('云存档读取超时。'), CLOUD_READ_TIMEOUT_MS),
     setCloudStorage: items => setCloudStorage.call(sdk, items),
   }
 }

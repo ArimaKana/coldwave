@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCloudGameStore, formatCloudSaveFailure, parseCloudMarker } from './cloudSave'
+import { readLocalSaveMeta, writeLocalSaveMeta } from './localSaveMeta'
 import { createGame, endDay } from './engine'
 import { useFollowReward } from './followReward'
 import { CHEAT_SAVE_KEY, loadGame, SAVE_KEY, serializeSave } from './persistence'
@@ -37,7 +38,7 @@ describe('Toy game saves', () => {
   })
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
-  it('prioritizes existing cloud saves over local saves and never modifies local storage when cloud is available', async () => {
+  it('prioritizes existing cloud saves over local saves and mirrors its own cloud writes locally', async () => {
     const { sdk, open, store } = cloudStorage()
     await store.save(serializeSave(gameAt(10)))
     sdk.setCloudStorage.mockClear()
@@ -58,7 +59,8 @@ describe('Toy game saves', () => {
     session.game.day = 11
     expect(await session.save()).toBe(true)
     expect(await store.load()).toMatchObject({ day: 11 })
-    expect(local.get(SAVE_KEY)).toBe(localCopy)
+    expect(local.get(SAVE_KEY)).not.toBe(localCopy)
+    expect(JSON.parse(local.get(SAVE_KEY)!)).toMatchObject({ day: 11 })
     expect(local.has(CHEAT_SAVE_KEY)).toBe(true)
   })
 
@@ -80,7 +82,7 @@ describe('Toy game saves', () => {
     session.game.day = 2
     expect(await session.save()).toBe(true)
     expect(await store.load()).toMatchObject({ day: 2, started: true })
-    expect(local.get(SAVE_KEY)).toBe(localCopy)
+    expect(JSON.parse(local.get(SAVE_KEY)!)).toMatchObject({ day: 2, started: true })
   })
 
   it('saves the ending and checkpoint in cloud and can retry a failed cloud rewind after reload', async () => {
@@ -238,7 +240,7 @@ describe('Toy game saves', () => {
     expect(await queued).toBe(true)
     expect(sdk.setCloudStorage).toHaveBeenCalledTimes(2)
     expect(await store.load()).toMatchObject({ day: 3, started: true })
-    expect(local.has(SAVE_KEY)).toBe(false)
+    expect(JSON.parse(local.get(SAVE_KEY)!)).toMatchObject({ day: 3, started: true })
   })
 
   it('retains the original SDK error and payload diagnostics after a cloud write recovers', async () => {
@@ -341,5 +343,297 @@ describe('Toy game saves', () => {
     expect(session.conflict.value).toBe(false)
     expect(session.mode.value).toBe('cloud')
     expect((await store.load())?.day).toBe(2)
+  })
+
+  it('mirrors every cloud write into the local slot with its marker', async () => {
+    const { open, items, store } = cloudStorage()
+    const session = useGameSave(false, open)
+    await session.initialize()
+    expect(local.has(SAVE_KEY)).toBe(false)
+    session.game.started = true
+    expect(await session.save()).toBe(true)
+    const marker = items[SAVE_KEY]!
+    expect(marker).toMatch(/;t=\d+$/)
+    expect(JSON.parse(local.get(SAVE_KEY)!)).toMatchObject({ day: 1, started: true })
+    expect(readLocalSaveMeta(false)).toEqual({ savedAt: Number(parseCloudMarker(marker)!.meta.t), pending: false, base: marker })
+    session.game.day = 2
+    expect(await session.save()).toBe(true)
+    expect(items[SAVE_KEY]).not.toBe(marker)
+    expect(JSON.parse(local.get(SAVE_KEY)!)).toMatchObject({ day: 2 })
+    expect(readLocalSaveMeta(false)?.base).toBe(items[SAVE_KEY])
+    expect((await store.load())?.day).toBe(2)
+  })
+
+  it('stops mirroring once the mirrored save has been deleted elsewhere', async () => {
+    const { open } = cloudStorage()
+    const session = useGameSave(false, open)
+    await session.initialize()
+    session.game.started = true
+    expect(await session.save()).toBe(true)
+    expect(local.has(SAVE_KEY)).toBe(true)
+    local.delete(SAVE_KEY)
+    session.game.day = 2
+    expect(await session.save()).toBe(true)
+    expect(local.has(SAVE_KEY)).toBe(false)
+  })
+
+  it('uploads the progress of a degraded session when the cloud answers again', async () => {
+    const { open, sdk, items, store } = cloudStorage()
+    const first = useGameSave(false, open)
+    await first.initialize()
+    first.game.started = true
+    first.game.day = 11
+    expect(await first.save()).toBe(true)
+    const base = items[SAVE_KEY]
+
+    sdk.getCloudStorage.mockRejectedValueOnce(new Error('Offline'))
+    const degraded = useGameSave(false, open)
+    expect(await degraded.initialize()).toBe(false)
+    expect(degraded.degraded.value).toBe(true)
+    expect(degraded.game.day).toBe(11)
+    degraded.game.day = 12
+    expect(degraded.save()).toBe(true)
+    expect(readLocalSaveMeta(false)).toMatchObject({ pending: true, base })
+
+    expect(await degraded.reconcile()).toBe('uploaded')
+    expect(degraded.mode.value).toBe('cloud')
+    expect(degraded.degraded.value).toBe(false)
+    expect((await store.load())?.day).toBe(12)
+    expect(JSON.parse(local.get(SAVE_KEY)!).day).toBe(12)
+    expect(readLocalSaveMeta(false)).toMatchObject({ pending: false })
+    degraded.game.day = 13
+    expect(await degraded.save()).toBe(true)
+    expect((await store.load())?.day).toBe(13)
+  })
+
+  it('stays local while the cloud read keeps failing and reports the failure once', async () => {
+    const { open, sdk } = cloudStorage()
+    sdk.getCloudStorage.mockRejectedValue(new Error('Offline'))
+    const session = useGameSave(false, open)
+    expect(await session.initialize()).toBe(false)
+    session.game.started = true
+    expect(session.save()).toBe(true)
+    expect(await session.reconcile()).toBe('failed')
+    expect(await session.reconcile()).toBe('failed')
+    expect(session.mode.value).toBe('local')
+    expect(session.degraded.value).toBe(true)
+    expect(sdk.setCloudStorage).not.toHaveBeenCalled()
+    expect(console.error).toHaveBeenCalledTimes(2)
+  })
+
+  it('adopts the cloud save without writing when a degraded session made no progress', async () => {
+    const { open, sdk } = cloudStorage()
+    const first = useGameSave(false, open)
+    await first.initialize()
+    first.game.started = true
+    expect(await first.save()).toBe(true)
+    sdk.setCloudStorage.mockClear()
+
+    sdk.getCloudStorage.mockRejectedValueOnce(new Error('Offline'))
+    const degraded = useGameSave(false, open)
+    expect(await degraded.initialize()).toBe(false)
+    expect(await degraded.reconcile()).toBe('adopted')
+    expect(degraded.mode.value).toBe('cloud')
+    expect(degraded.degraded.value).toBe(false)
+    expect(degraded.game.started).toBe(true)
+    expect(sdk.setCloudStorage).not.toHaveBeenCalled()
+  })
+
+  it('refuses to upload over a save another page wrote after the degraded session started', async () => {
+    const { open, sdk, items, store } = cloudStorage()
+    const first = useGameSave(false, open)
+    await first.initialize()
+    first.game.started = true
+    expect(await first.save()).toBe(true)
+
+    sdk.getCloudStorage.mockRejectedValueOnce(new Error('Offline'))
+    const degraded = useGameSave(false, open)
+    expect(await degraded.initialize()).toBe(false)
+    degraded.game.day = 3
+    expect(degraded.save()).toBe(true)
+
+    const other = createCloudGameStore(sdk, false)
+    await other.load()
+    await other.save(serializeSave(gameAt(20)))
+    const marker = items[SAVE_KEY]
+
+    expect(await degraded.reconcile()).toBe('conflict')
+    expect(degraded.conflict.value).toBe(true)
+    expect(degraded.mode.value).toBe('local')
+    expect(items[SAVE_KEY]).toBe(marker)
+    expect((await store.load())?.day).toBe(20)
+    expect(loadGame().state.day).toBe(3)
+    expect(readLocalSaveMeta(false)).toMatchObject({ pending: false })
+    expect(await degraded.reconcile()).toBe('skipped')
+  })
+
+  it('uploads a legacy local save only when the degraded session is newer than the cloud', async () => {
+    const { open, sdk, items, store } = cloudStorage()
+    await store.save(serializeSave(gameAt(10)))
+    const marker = items[SAVE_KEY]!
+    const session = async (cloudTime: string) => {
+      items[SAVE_KEY] = marker.replace(/;t=\d+/, `;t=${cloudTime}`)
+      local.set(SAVE_KEY, JSON.stringify(gameAt(5)))
+      local.delete(`${SAVE_KEY}-meta`)
+      sdk.getCloudStorage.mockRejectedValueOnce(new Error('Offline'))
+      const degraded = useGameSave(false, open)
+      expect(await degraded.initialize()).toBe(false)
+      degraded.game.day = 6
+      expect(degraded.save()).toBe(true)
+      return degraded
+    }
+
+    const behind = await session(String(Date.now() + 60_000))
+    expect(await behind.reconcile()).toBe('adopted')
+    expect(behind.game.day).toBe(10)
+    expect((await store.load())?.day).toBe(10)
+
+    const ahead = await session('1')
+    expect(await ahead.reconcile()).toBe('uploaded')
+    expect((await store.load())?.day).toBe(6)
+  })
+
+  it('uploads into an empty cloud slot only after the degraded session made progress', async () => {
+    const { open, sdk, store } = cloudStorage()
+    sdk.getCloudStorage.mockRejectedValueOnce(new Error('Offline'))
+    const idle = useGameSave(false, open)
+    expect(await idle.initialize()).toBe(false)
+    expect(await idle.reconcile()).toBe('adopted')
+    expect(idle.mode.value).toBe('cloud')
+    expect(idle.restored.value).toBe(false)
+    expect(sdk.setCloudStorage).not.toHaveBeenCalled()
+
+    sdk.getCloudStorage.mockRejectedValueOnce(new Error('Offline'))
+    const played = useGameSave(false, open)
+    expect(await played.initialize()).toBe(false)
+    played.game.started = true
+    played.game.day = 2
+    expect(played.save()).toBe(true)
+    expect(await played.reconcile()).toBe('uploaded')
+    expect((await store.load())?.day).toBe(2)
+  })
+
+  it('continues a pending local save in the next session and uploads it', async () => {
+    const { open, sdk, store } = cloudStorage()
+    const first = useGameSave(false, open)
+    await first.initialize()
+    first.game.started = true
+    first.game.day = 5
+    expect(await first.save()).toBe(true)
+
+    sdk.getCloudStorage.mockRejectedValueOnce(new Error('Offline'))
+    const degraded = useGameSave(false, open)
+    expect(await degraded.initialize()).toBe(false)
+    degraded.game.day = 6
+    expect(degraded.save()).toBe(true)
+    expect(readLocalSaveMeta(false)).toMatchObject({ pending: true })
+
+    const next = useGameSave(false, open)
+    expect(await next.initialize()).toBe(true)
+    expect(next.mode.value).toBe('cloud')
+    expect(next.degraded.value).toBe(false)
+    expect(next.game.day).toBe(6)
+    expect((await store.load())?.day).toBe(6)
+    expect(readLocalSaveMeta(false)).toMatchObject({ pending: false })
+  })
+
+  it('adopts the cloud save when another page wrote after the pending local save', async () => {
+    const { open, sdk, store } = cloudStorage()
+    const first = useGameSave(false, open)
+    await first.initialize()
+    first.game.started = true
+    expect(await first.save()).toBe(true)
+
+    sdk.getCloudStorage.mockRejectedValueOnce(new Error('Offline'))
+    const degraded = useGameSave(false, open)
+    expect(await degraded.initialize()).toBe(false)
+    degraded.game.day = 7
+    expect(degraded.save()).toBe(true)
+
+    const other = createCloudGameStore(sdk, false)
+    await other.load()
+    await other.save(serializeSave(gameAt(20)))
+
+    const next = useGameSave(false, open)
+    expect(await next.initialize()).toBe(true)
+    expect(next.mode.value).toBe('cloud')
+    expect(next.game.day).toBe(20)
+    expect((await store.load())?.day).toBe(20)
+  })
+
+  it('never uploads a local save that no degraded session wrote', async () => {
+    const { open, sdk } = cloudStorage()
+    local.set(SAVE_KEY, JSON.stringify(gameAt(9)))
+    writeLocalSaveMeta(false, { savedAt: Date.now(), pending: false, base: null })
+    const session = useGameSave(false, open)
+    expect(await session.initialize()).toBe(true)
+    expect(session.mode.value).toBe('cloud')
+    expect(session.game.day).toBe(1)
+    expect(sdk.setCloudStorage).not.toHaveBeenCalled()
+    expect(await session.reconcile()).toBe('skipped')
+  })
+
+  it('runs one cloud retry at a time', async () => {
+    const { sdk } = cloudStorage()
+    let opens = 0
+    const open = async () => { opens++; return sdk }
+    sdk.getCloudStorage.mockRejectedValue(new Error('Offline'))
+    const session = useGameSave(false, open)
+    expect(await session.initialize()).toBe(false)
+    const [first, second] = await Promise.all([session.reconcile(), session.reconcile()])
+    expect(first).toBe('failed')
+    expect(second).toBe('failed')
+    expect(opens).toBe(2)
+  })
+
+  it('keeps its progress local when another page writes while the retry is uploading', async () => {
+    const { open, sdk, items, store } = cloudStorage()
+    const first = useGameSave(false, open)
+    await first.initialize()
+    first.game.started = true
+    expect(await first.save()).toBe(true)
+
+    sdk.getCloudStorage.mockRejectedValueOnce(new Error('Offline'))
+    const degraded = useGameSave(false, open)
+    expect(await degraded.initialize()).toBe(false)
+    degraded.game.day = 4
+    expect(degraded.save()).toBe(true)
+
+    // The retry reads the slot, then another page writes before the upload.
+    const read = sdk.getCloudStorage.getMockImplementation()!
+    sdk.getCloudStorage.mockImplementationOnce(read)
+      .mockImplementationOnce(async () => ({ ...items, [SAVE_KEY]: `${items[SAVE_KEY]};x=1` }))
+    expect(await degraded.reconcile()).toBe('conflict')
+    expect(degraded.conflict.value).toBe(true)
+    expect(degraded.mode.value).toBe('local')
+    expect((await store.load())?.day).toBe(1)
+    expect(loadGame().state.day).toBe(4)
+  })
+
+  it('writes progress made while the retry was uploading', async () => {
+    const { open, sdk, items, store } = cloudStorage()
+    const first = useGameSave(false, open)
+    await first.initialize()
+    first.game.started = true
+    expect(await first.save()).toBe(true)
+
+    sdk.getCloudStorage.mockRejectedValueOnce(new Error('Offline'))
+    const degraded = useGameSave(false, open)
+    expect(await degraded.initialize()).toBe(false)
+    degraded.game.day = 4
+    expect(degraded.save()).toBe(true)
+
+    let finishUpload!: () => void
+    sdk.setCloudStorage.mockImplementationOnce(update => new Promise<void>(resolve => {
+      finishUpload = () => { Object.assign(items, update); resolve() }
+    }))
+    const retry = degraded.reconcile()
+    await vi.waitFor(() => expect(sdk.setCloudStorage).toHaveBeenCalledTimes(2))
+    degraded.game.day = 5
+    expect(degraded.save()).toBe(true)
+    finishUpload()
+    expect(await retry).toBe('uploaded')
+    await vi.waitFor(() => expect(sdk.setCloudStorage).toHaveBeenCalledTimes(3))
+    expect((await store.load())?.day).toBe(5)
   })
 })

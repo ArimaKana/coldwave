@@ -42,7 +42,7 @@ import { furnitureRotation, nextRotation } from './game/rotation'
 import { autoExplore, beginManualExpedition, DEFAULT_SURFACE_LOCATION, EXTRACTION_DURATION, MAX_CARRIED_MAGAZINES, downRaidCompanion, restartPowerPlant, settleManualExpedition, surfaceLocation, SURFACE_LOCATIONS, type AutoExploreReport, type ManualExpeditionSession, type RaidLoadout, type RaidResult, type RaidSettlement, type SurfaceLocationId, type SurfaceRegionAction, type SurfaceRegionMarker } from './game/extraction'
 import { SURFACE_JOBS, type SurfaceJob } from './game/surfaceJobs'
 
-const { game, mode: saveMode, restored, recovered, degraded, conflict, cloudSaveFailure, clearCloudSaveFailure, initialize, save } =
+const { game, mode: saveMode, restored, recovered, degraded, conflict, cloudSaveFailure, clearCloudSaveFailure, initialize, reconcile, save } =
   useGameSave(isCheatEntry(window.location.search))
 const { checking: checkingFollowReward, saving: savingFollowReward, check: checkFollowReward, cancel: cancelFollowReward } = useFollowReward(game, save)
 const rewindError = ref('')
@@ -54,7 +54,8 @@ const saveLocationLabel = computed(() => {
   if (saveMode.value === 'cloud') return '云端 · 自动同步'
   if (saveMode.value !== 'local') return '检测中'
   if (conflict.value) return '本地 · 云存档已被其他页面更新'
-  return degraded.value ? '本地 · 云存档读取失败' : '本地'
+  if (!degraded.value) return '本地'
+  return cloudSaveFailure.value?.operation === 'autosave' ? '本地 · 云存档同步失败' : '本地 · 云存档读取失败'
 })
 const searchReport = ref<AutoExploreReport | null>(null)
 const searchLocationId = ref<SurfaceLocationId>(DEFAULT_SURFACE_LOCATION.id)
@@ -123,6 +124,7 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined
 let cloudSaveFailed = false
 let lastCloudFailureNotice = 0
 let conflictNoticed = false
+let cloudRetryTimer: ReturnType<typeof setInterval> | undefined
 let mounted = false
 let lastFocused: HTMLElement | null = null
 let backdropPressed = false
@@ -792,6 +794,17 @@ function flushPendingSave() {
 }
 function onVisibilityChange() {
   if (document.hidden || cloudSaveFailed) flushPendingSave()
+  if (!document.hidden) retryCloud()
+}
+// A degraded session syncs as soon as the cloud answers again.
+function retryCloud() {
+  if (!mounted || !degraded.value || conflict.value || document.hidden) return
+  void reconcile().then(result => {
+    if (!mounted || result === 'failed' || result === 'skipped') return
+    if (result === 'uploaded') notify('本地进度已同步到云存档。')
+    else if (result === 'adopted') notify('已切换到云存档。')
+    else notify('云存档已被其他页面更新，本页面改为本地保存。', false)
+  })
 }
 
 // The checkpoint is immutable and rotates with the day. Walking only triggers local saves.
@@ -855,11 +868,20 @@ onMounted(async () => {
   window.addEventListener('beforeunload', flushPendingSave)
   window.addEventListener('pagehide', flushPendingSave)
   window.addEventListener('online', flushPendingSave)
+  window.addEventListener('online', retryCloud)
   document.addEventListener('visibilitychange', onVisibilityChange)
   void nextTick(() => modalRef.value?.focus())
   void checkPhoneQualityOnLoad()
-  const ready = await initialize()
-  if (!ready && mounted) notify('暂时无法读取云存档，本次使用本地存档。', false)
+  await initialize()
+  if (!mounted) return
+  // A cloud failure can clear without an event, so keep retrying while degraded.
+  cloudRetryTimer = setInterval(retryCloud, 60_000)
+  if (conflict.value) notify('云存档已被其他页面更新，本页面改为本地保存。', false)
+  else if (degraded.value) {
+    notify(cloudSaveFailure.value?.operation === 'autosave'
+      ? '云存档同步失败，本次使用本地存档；稍后会自动重试。'
+      : '暂时无法读取云存档，本次使用本地存档；恢复连接后会自动同步。', false)
+  }
 })
 onBeforeUnmount(() => {
   mounted = false
@@ -871,7 +893,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', flushPendingSave)
   window.removeEventListener('pagehide', flushPendingSave)
   window.removeEventListener('online', flushPendingSave)
+  window.removeEventListener('online', retryCloud)
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  clearInterval(cloudRetryTimer)
 })
 </script>
 

@@ -58,8 +58,10 @@ describe('cloud save writes', () => {
   it('stamps every write and still reads a marker written before stamps existed', async () => {
     const { items, sdk } = cloudStorage()
     const store = createCloudGameStore(sdk, false)
-    await store.save(raw(4))
-    expect(items[SAVE_KEY]).toMatch(/^gzip:\d+;r=[a-z0-9]+$/)
+    const written = await store.save(raw(4))
+    expect(items[SAVE_KEY]).toBe(written.marker)
+    expect(items[SAVE_KEY]).toMatch(/^gzip:\d+;r=[a-z0-9]+;t=\d+$/)
+    expect(parseCloudMarker(written.marker)?.meta.t).toBe(String(written.savedAt))
     expect(sdk.getCloudStorage).toHaveBeenCalledWith([SAVE_KEY])
     expect(await store.load()).toMatchObject({ day: 4 })
 
@@ -69,6 +71,18 @@ describe('cloud save writes', () => {
     await older.save(raw(8))
     expect(parseCloudMarker(legacy.items[SAVE_KEY])?.meta.r).toEqual(expect.any(String))
     expect(await older.load()).toMatchObject({ day: 8 })
+  })
+
+  it('reports the marker it last read or wrote', async () => {
+    const { sdk } = cloudStorage()
+    const store = createCloudGameStore(sdk, false)
+    expect(store.lastMarker()).toBeNull()
+    expect(await store.load()).toBeNull()
+    expect(store.lastMarker()).toBeNull()
+    const written = await store.save(raw(2))
+    expect(store.lastMarker()).toBe(written.marker)
+    expect(await store.load()).toMatchObject({ day: 2 })
+    expect(store.lastMarker()).toBe(written.marker)
   })
 
   it('refuses to overwrite a save another page wrote after this one loaded it', async () => {

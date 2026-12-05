@@ -175,7 +175,8 @@ export function createCloudGameStore(storage: ToyCloudStorage, cheatMode: boolea
         : rawData
       count = Math.ceil(bytes.length / CHUNK_BYTES)
       if (count > MAX_CHUNKS) throw new CloudSaveSizeError('存档超过云端容量，无法同步到云端。')
-      const marker = `${compressed ? 'gzip' : 'json'}:${count};r=${newWriteToken()}`
+      const savedAt = Date.now()
+      const marker = `${compressed ? 'gzip' : 'json'}:${count};r=${newWriteToken()};t=${savedAt}`
 
       // Re-read the marker first: a page left open from an earlier session must
       // not overwrite a save that another page wrote after it.
@@ -193,6 +194,7 @@ export function createCloudGameStore(storage: ToyCloudStorage, cheatMode: boolea
       await storage.setCloudStorage(items)
       known = marker
       attempted = null
+      return { marker, savedAt }
     } catch (error) {
       reportFailure?.({
         at: new Date().toISOString(),
@@ -207,5 +209,5 @@ export function createCloudGameStore(storage: ToyCloudStorage, cheatMode: boolea
     }
   }
 
-  return { load, save }
+  return { load, save, lastMarker: () => known }
 }

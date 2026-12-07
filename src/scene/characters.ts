@@ -1,5 +1,5 @@
 import * as Model from './model'
-import { characterScale } from '../game/appearance'
+import { characterHairstyle, characterScale } from '../game/appearance'
 import type { CharacterAnimation, CharacterAppearance } from '../game/types'
 import { batchStaticMeshes } from './batch'
 import { characterPose } from './characterAnimation'
@@ -95,7 +95,7 @@ const nose = pointedNoseGeometry()
 function buildHead(head: Model.Group, rig: CharacterRig, appearance: CharacterAppearance) {
   const look = characterFaceLook(appearance)
   const { skin, hair } = appearance
-  const style = appearance.hairstyle ?? 'swept'
+  const style = characterHairstyle(appearance)
   const sculpt = joint(head, 'head-sculpture')
   sculpt.scale.fill(HEAD_SCALE)
   meshWithMaterial(sculpt, faceGeometry, cachedMaterial('face:' + JSON.stringify(look), () => {
@@ -139,7 +139,7 @@ function buildHead(head: Model.Group, rig: CharacterRig, appearance: CharacterAp
   }
   const sculpture = sculptedHair(style)
   mesh(sculpt, sculpture.hair, tint(hair, '#534038', .085), 0, 0, 0, 'sculptedHair')
-  if (sculpture.ties) mesh(sculpt, sculpture.ties, tint(appearance.color, '#ead7ae', .39), 0, 0, 0, 'knit')
+  if (sculpture.ties) mesh(sculpt, sculpture.ties, tint(appearance.color, '#ead7ae', .39), 0, 0, 0, 'knit').name = 'hair-ties'
 
   if (appearance.beard || appearance.age === 'elder') {
     const beard = joint(sculpt, 'beard')

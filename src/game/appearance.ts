@@ -16,6 +16,7 @@ export const HAIRSTYLES: { id: Hairstyle; name: string }[] = [
   { id: 'ponytail', name: '高马尾' }, { id: 'bun', name: '丸子头' }, { id: 'curly', name: '蓬松卷发' },
   { id: 'long', name: '中分长发' }, { id: 'twintails', name: '双马尾' },
 ]
+const PONYTAIL_ALTERNATIVES: readonly Hairstyle[] = ['swept', 'crop', 'bun', 'curly']
 export const HAIR_COLORS = ['#382b2d', '#674436', '#92623d', '#292c38', '#ba8d58', '#a45e39', '#d7bf88', '#d3ccbd', '#706779', '#793d47']
 export const PLAYER_HAIR: Pick<CharacterAppearance, 'hair' | 'hairstyle'> = { hair: '#ba8d58', hairstyle: 'swept' }
 export const PLAYER_SKIN = '#ecd8bf'
@@ -27,6 +28,17 @@ export function characterSeed(id: string) {
   for (const char of id) seed = Math.imul(seed ^ char.charCodeAt(0), 16777619) >>> 0
   return seed
 }
+
+export function characterHairstyle(appearance: CharacterAppearance): Hairstyle {
+  const style = appearance.hairstyle ?? 'swept'
+  if (style !== 'twintails' && style !== 'ponytail') return style
+  if (appearance.age !== 'elder' && !appearance.beard) return style
+
+  // Reuse the same alternative when rendering an older save with a ponytail style.
+  const seed = characterSeed([appearance.skin, appearance.hair, appearance.gender, style].join(':'))
+  return PONYTAIL_ALTERNATIVES[seed % PONYTAIL_ALTERNATIVES.length]!
+}
+
 export function generateAppearance(id: string, hints: { gender?: CharacterGender; age?: CharacterAge } = {}): CharacterAppearance {
   let seed = characterSeed(id)
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 }
@@ -35,8 +47,9 @@ export function generateAppearance(id: string, hints: { gender?: CharacterGender
   const wardrobe = OUTFITS.filter(o => o.gender === gender)
   const appearance: CharacterAppearance = { gender, age, outfit: wardrobe[Math.floor(random() * wardrobe.length)]!.id,
     color: CLOTHING_COLORS[Math.floor(random() * CLOTHING_COLORS.length)]!, skin: SKIN_COLORS[Math.floor(random() * SKIN_COLORS.length)]!,
-    hair: age === 'elder' ? '#d3ccbd' : HAIR_COLORS[Math.floor(random() * HAIR_COLORS.length)]!, beard: age === 'elder' }
-  return { ...appearance, hairstyle: HAIRSTYLES[Math.floor(random() * HAIRSTYLES.length)]!.id }
+    hair: age === 'elder' ? '#d3ccbd' : HAIR_COLORS[Math.floor(random() * HAIR_COLORS.length)]!, beard: age === 'elder',
+    hairstyle: HAIRSTYLES[Math.floor(random() * HAIRSTYLES.length)]!.id }
+  return { ...appearance, hairstyle: characterHairstyle(appearance) }
 }
 
 export function appearanceFor(s: GameState, id: string): CharacterAppearance {

@@ -31,7 +31,10 @@ describe('system-assigned resident appearances', () => {
     for (const gender of ['male', 'female']) expect(OUTFITS.filter(o => o.gender === gender)).toHaveLength(3)
     for (const p of people) {
       expect(OUTFITS.find(o => o.id === p.outfit)?.gender).toBe(p.gender)
-      if (p.age === 'elder') expect(p.beard).toBe(true)
+      if (p.age === 'elder') {
+        expect(p.beard).toBe(true)
+        expect(['ponytail', 'twintails']).not.toContain(p.hairstyle)
+      }
       expect(characterScale(p)).toBe(p.age === 'child' ? .72 : p.age === 'elder' ? .96 : 1)
     }
   })

@@ -17,6 +17,26 @@ function until(cast: ReturnType<typeof createResidents>, ready: () => boolean, s
 }
 
 describe('articulated resident behaviour', () => {
+  it.each(['ponytail', 'twintails'] as const)('renders a compatible style for a saved elder with %s', hairstyle => {
+    const s = playing()
+    const appearance = { ...generateAppearance('elder', { age: 'elder', gender: 'male' }), hairstyle }
+    s.survivors.push({ id: 'elder', name: '陈爷爷', profession: 'farmer', joined: 1, appearance })
+    const saved = parseSave(JSON.stringify(s))!
+    expect(saved.survivors[0]!.appearance).toEqual(appearance)
+
+    const cast = createResidents(saved, () => {})
+    const youngAdult = createCharacter({ ...appearance, age: 'adult', beard: false })
+    try {
+      const resident = cast.root.children.find(model => model.userData.residentId === 'elder')!
+      expect(resident.getObjectByName('beard')).toBeDefined()
+      expect(resident.getObjectByName('hair-ties')).toBeUndefined()
+      expect(youngAdult.getObjectByName('hair-ties')).toBeDefined()
+    } finally {
+      disposeGroup(cast.root)
+      disposeGroup(youngAdult)
+    }
+  })
+
   it('keeps shared clothing materials alive until both preview and scene models release them', () => {
     const appearance = generateAppearance('shared'), first = createCharacter(appearance), second = createCharacter(appearance)
     let material: Model.Surface | undefined

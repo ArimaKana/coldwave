@@ -12,8 +12,8 @@ export function characterPortraits(people: { id: string; appearance: CharacterAp
     const missing = people.filter(p => !portraits.has(JSON.stringify(p.appearance)))
     if (missing.length) {
       await withStudio(144, 180, async (studio, camera) => {
-        camera.position.set(2.5, 2, 5)
-        camera.lookAt(new Model.Vector3(0,.8,0))
+        camera.position.set(2, 2.15, 6)
+        camera.lookAt(new Model.Vector3(0,.94,0))
         camera.left = -.84; camera.right = .84; camera.top = 1.05; camera.bottom = -1.05; camera.updateProjectionMatrix()
         for (const p of missing) {
           const key = JSON.stringify(p.appearance)

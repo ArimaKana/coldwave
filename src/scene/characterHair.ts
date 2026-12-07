@@ -1,771 +1,457 @@
 import * as Model from './model'
-import type { CharacterAppearance } from '../game/types'
-import { headSurfacePoint, projectOnHeadFront } from './characterGeometry'
+import type { Hairstyle } from '../game/types'
+import { gridGeometry, smooth, smoothRingSeam, TAU, type Point3 } from './characterSculpt'
 
-const { Vector3, clamp, lerp, smoothstep } = Model
-type Point = [number, number, number]
+const RAD = Math.PI / 180
+const HAIR = { x: 0.515, y: 0.49, z: 0.445, y0: 0.038, z0: -0.025 }
+const clay = new Model.Surface()
+const tie = new Model.Surface()
 
-const tint = (color: string, toward: string, amount: number) =>
-  `#${new Model.Tint(color).lerp(new Model.Tint(toward), amount).getHexString()}`
-
-interface HairShellConfig {
-  frontReach: number
-  sideReach: number
-  backReach: number
-  earArch: number
-  thickness: number
-  crownLift: number
-  /** Sculpted longitudinal hair-clump flutes radiating naturally from crown to tips. */
-  fluteFreq?: number
-  fluteAmp?: number
-  /** Soft crown hair parting crease (e.g., 0 = center part, -0.45 = left side part). */
-  partPhi?: number
-  partDepth?: number
-  /** Optional flared bell bob expansion below equator. */
-  bobFlare?: number
-  /** Optional smooth forehead fringe profile. */
-  bangsProfile?: (aNorm: number) => number
-  /** Optional feathered nape tuft profile along the back hairline. */
-  napeProfile?: (aNorm: number) => number
-  /** Optional continuous billowing curl-wave modulation (for fluffy curly cut!). */
-  curlWaves?: boolean
-  /** Pull-up crown gathering factor for ponytails/buns. */
-  pullTight?: boolean
+// The Moyao hair sculptures share geometry across colors and use vertex shading for the sculpted locks.
+function setShade(geometry: Model.Geometry, i: number, offset: number, shade: number) {
+  const light = 255 * Model.clamp((1 + offset * 4) * shade, 0, 1)
+  geometry.attributes.color.setXYZ(i, light, light, light)
 }
 
-/**
- * Full 360° volumetric Animal Crossing hair shell conformed to headSurfacePoint:
- * - Sculpted crown parting & radial hair-clump flutes break up any helmet-like glare
- * - Feathered nape & fringe profiles give natural layered silhouettes from every angle
- * - Root-to-tip UVs align cleanly with the silky combed hair texture
- */
-function createHairShellGeometry(cfg: HairShellConfig, segU = 68, segV = 28): Model.Geometry {
-  const positions: number[] = []
-  const uvs: number[] = []
-  const indices: number[] = []
-  const p = new Vector3()
+function part(group: Model.Group, geometry: Model.Geometry, lightness: number, isTie = false) {
+  const count = geometry.attributes.position.count
+  geometry.setAttribute('color', new Model.Attribute(new Uint8Array(count * 4).fill(255), 4, true))
+  for (let i = 0; i < count; i++) setShade(geometry, i, lightness, 1)
+  const mesh = new Model.Mesh(geometry, isTie ? tie : clay)
+  group.add(mesh)
+  return mesh
+}
 
-  const totalRings = segV + 2
-  const stride = segU + 1
-  const fluteFreq = cfg.fluteFreq ?? 14
-  const fluteAmp = cfg.fluteAmp ?? 0.0045
+function patch(group: Model.Group, color: number, point: (u: number, v: number) => Point3, columns: number, rows: number) {
+  return part(group, gridGeometry(columns, rows, point), color)
+}
 
-  for (let iu = 0; iu <= segU; iu++) {
-    const u = iu / segU
-    const phi = u * Math.PI * 2 // 0 = +Z front, PI/2 = +X right, PI = -Z back
-    const aNorm = Math.atan2(Math.sin(phi), Math.cos(phi)) // -PI..PI
-    const sinP = Math.sin(phi)
-    const cosP = Math.cos(phi)
+function orient(mesh: Model.Mesh, from: Model.Vector3, to: Model.Vector3) {
+  const orientation = new Model.Quaternion()
+  Model.rotateBetween(from, to, orientation)
+  mesh.setOrientation(orientation)
+}
 
-    const backFactor = smoothstep(-cosP, -0.15, 0.70)
-    const frontFactor = smoothstep(cosP, 0.12, 0.78)
-    const earProximity = Math.exp(-Math.pow((Math.abs(sinP) - 0.96) / 0.22, 2)) * smoothstep(cosP, -0.45, 0.35)
+function sampleFringe(points: Model.Vector2[], t: number) {
+  const segments = Math.floor((points.length - 1) / 3), progress = t * segments
+  const i = Math.min(Math.floor(progress), segments - 1), u = progress - i, v = 1 - u
+  const [a, b, c, d] = points.slice(i * 3, i * 3 + 4)
+  const component = (key: 'x' | 'y') => v ** 3 * a[key] + 3 * v * v * u * b[key] + 3 * v * u * u * c[key] + u ** 3 * d[key]
+  return new Model.Vector2(component('x'), component('y'))
+}
 
-    let maxTheta = lerp(cfg.sideReach, cfg.backReach, backFactor)
-    maxTheta = lerp(maxTheta, cfg.frontReach, frontFactor)
-    maxTheta -= cfg.earArch * earProximity
-    if (cfg.bangsProfile && cosP > 0.05) {
-      maxTheta += cfg.bangsProfile(aNorm) * smoothstep(cosP, 0.08, 0.50)
+function sampleLock(points: Point3[], t: number) {
+  const progress = Model.clamp(t, 0, 1) * (points.length - 1)
+  const i = Math.min(Math.floor(progress), points.length - 2), u = progress - i
+  const a = points[Math.max(0, i - 1)], b = points[i], c = points[i + 1], d = points[Math.min(points.length - 1, i + 2)]
+  const components = b.map((value, axis) =>
+    (2 * u ** 3 - 3 * u * u + 1) * value + (-2 * u ** 3 + 3 * u * u) * c[axis]
+    + (u ** 3 - 2 * u * u + u) * (c[axis] - a[axis]) / 2 + (u ** 3 - u * u) * (d[axis] - value) / 2)
+  return new Model.Vector3(components[0], components[1], components[2])
+}
+
+const PROFILE = {
+  swept: (t: number) => Math.pow(Math.sin(Math.PI * t), 0.70) * (1.22 - t * 0.5),
+  leaf: (t: number) => (0.4 + 0.6 * smooth(0, 0.28, t)) * Math.pow(1 - t ** 2.4, 0.78),
+  blunt: (t: number) => (0.35 + 0.65 * smooth(0, 0.38, t)) * Math.sqrt(1 - smooth(0.90, 1, t)),
+  plume: (t: number) => (0.50 + 0.50 * smooth(0, 0.22, t)) * (1 - 0.40 * smooth(0.54, 0.87, t)) * Math.sqrt(1 - smooth(0.78, 1, t)),
+}
+// 每绺发束沿弧线从头皮鼓起，再逐渐收细。正面刘海沿画面横向展开。
+function lockGeometry(points: Point3[], width: number, depth: number, shape: keyof typeof PROFILE, facing?: Model.Vector3) {
+  const sample = (t: number) => sampleLock(points, t)
+  const n = 24, m = 14, pos: number[] = [], uv: number[] = [], idx: number[] = []
+  const O = new Model.Vector3(), B = new Model.Vector3()
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, k = Math.max(PROFILE[shape](t), 0.012)
+    const P = sample(t), D = sample(t + .001).subtract(sample(t - .001)).normalize()
+    O.copyFrom(facing ?? P).addScaledVector(D, -Model.Vector3.dot(O, D)).normalize()
+    Model.Vector3.cross(D, O, B); B.normalize()
+    const hw = width * k, hd = depth * k
+    for (let j = 0; j <= m; j++) {
+      const a = j / m * Math.PI * 2, c = Math.cos(a), s = Math.sin(a)
+      const dd = s > 0 ? hd : hd * 0.72
+      pos.push(P.x + B.x * hw * c + O.x * dd * s, P.y + B.y * hw * c + O.y * dd * s, P.z + B.z * hw * c + O.z * dd * s)
+      uv.push(j / m * 2, t * 4)
     }
-    if (cfg.napeProfile && backFactor > 0.15) {
-      maxTheta += cfg.napeProfile(aNorm) * backFactor
+  }
+  for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) {
+    const a = i * (m + 1) + j, b = a + 1, c = a + m + 1, d = c + 1
+    idx.push(a, c, b, b, c, d)
+  }
+  for (const row of [0,n]) {
+    const tip = sample(row/n), center = pos.length/3
+    pos.push(tip.x, tip.y, tip.z); uv.push(0.5,4*row/n)
+    for (let j=0; j<m; j++) {
+      const a=row*(m+1)+j
+      if (row===0) idx.push(center,a,a+1)
+      else idx.push(center,a+1,a)
     }
-
-    let partFactor = 0
-    if (cfg.partPhi !== undefined && cfg.partDepth) {
-      const dPart = Math.atan2(Math.sin(phi - cfg.partPhi), Math.cos(phi - cfg.partPhi))
-      partFactor = Math.exp(-Math.pow(dPart / 0.24, 2)) * cfg.partDepth
+  }
+  const g = new Model.Geometry()
+  g.setAttribute('position', Model.floats(pos, 3))
+  g.setAttribute('uv', Model.floats(uv, 2))
+  g.setIndex(idx); g.computeVertexNormals()
+  smoothRingSeam(g, m, n)
+  return g
+}
+const hp = (az: number, el: number, k = 1.04): Point3 => [
+  HAIR.x * k * Math.cos(el * RAD) * Math.sin(az * RAD),
+  HAIR.y * k * Math.sin(el * RAD) + HAIR.y0,
+  HAIR.z * k * Math.cos(el * RAD) * Math.cos(az * RAD) + HAIR.z0,
+]
+function lock(parent: Model.Group, color: number, points: Point3[], width: number, depth: number, shape: keyof typeof PROFILE = 'leaf', facing?: Model.Vector3) {
+  const geo = lockGeometry(points, width, depth, shape, facing)
+  const strand = part(parent, geo, color)
+  const uv = geo.attributes.uv
+  for (let i = 0; i < uv.count; i++) {
+    const crown = Math.sin(uv.getX(i) * Math.PI), t = uv.getY(i) / 4
+    const shade = (0.74 + 0.26 * smooth(-0.20, 0.80, crown)) * (0.84 + 0.16 * smooth(0, 0.32, t))
+    setShade(geo, i, color, shade)
+  }
+  return strand
+}
+// 贴合头骨的发壳：发际线是方位角的平滑函数，额头高、鬓角低、后颈最低。
+function shell(parent: Model.Group, color: number, o: { front?: number; side?: number; back?: number; k: number; hairline?: (az: number) => number }) {
+  const cols = 40, rows = 12, pos: number[] = [], uv: number[] = [], idx: number[] = []
+  const front = o.front ?? 30, side = o.side ?? 5, back = o.back ?? -38
+  for (let c = 0; c <= cols; c++) {
+    const az = c / cols * 360, a = Math.abs(az > 180 ? az - 360 : az)
+    const line = o.hairline ? o.hairline(az > 180 ? az - 360 : az)
+      : front - (front - side) * smooth(35, 90, a) - (side - back) * smooth(88, 150, a)
+    for (let r = 0; r <= rows; r++) {
+      const p = hp(az, 90 - (90 - line) * r / rows, o.k)
+      pos.push(p[0], p[1], p[2]); uv.push(c / cols * 4, r / rows * 2)
     }
+  }
+  for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) {
+    const a = c * (rows + 1) + r, b = a + rows + 1
+    idx.push(a, a + 1, b, b, a + 1, b + 1)
+  }
+  const g = new Model.Geometry()
+  g.setAttribute('position', Model.floats(pos, 3))
+  g.setAttribute('uv', Model.floats(uv, 2))
+  g.setIndex(idx); g.computeVertexNormals()
+  return part(parent, g, color)
+}
+// 这款发型的轮廓取自参考图。两条贝塞尔边线从发根走向同一发梢，
+// 环形截面在边线之间鼓起；深度从头顶绕到额前，侧面与后脑仍是完整的体积。
+const sculptView = new Model.Quaternion()
+Model.eulerQuaternion(new Model.Vector3(0, 0.21, 0.205), sculptView)
+sculptView.invert()
+const sculptMatrix = new Model.Matrix()
+Model.Matrix.rotationQuaternion(sculptView, sculptMatrix)
 
-    for (let iv = 0; iv <= segV + 1; iv++) {
-      const isTuck = iv === segV + 1
-      const v = Math.min(1, iv / segV)
-      const theta = isTuck ? Math.max(0.05, maxTheta - 0.032) : v * maxTheta
-      const sinT = Math.sin(theta)
-      const cosT = Math.cos(theta)
-      const nx = sinP * sinT
-      const ny = cosT
-      const nz = cosP * sinT
+function fringeClump(parent: Model.Group, color: number, edges: number[][][], depths: number[], fullness: number) {
+  const curves = edges.map(edge => edge.map(([x, y]) => new Model.Vector2((x - 244) / 300, (207 - y) / 300)))
+  const cols = 14, rows = 18
+  const sections = Array.from({ length: rows + 1 }, (_, row) => {
+    const t = row / rows
+    const [left, right] = curves.map(points => sampleFringe(points, t))
+    const depth=(1-t)**2*depths[0]+2*(1-t)*t*depths[1]+t**2*depths[2]
+    const bulge=fullness*Math.tanh(0.625*Model.Vector2.distance(left, right)/fullness)
+    return {left,right,depth,bulge}
+  })
+  const geo = gridGeometry(cols, rows, (u, t) => {
+    const {left,right,depth,bulge}=sections[Math.round(t*rows)]
+    const a = TAU*u, across=(1+Math.cos(a))/2
+    const x=Model.lerp(left.x,right.x,across), y=Model.lerp(left.y,right.y,across)
+    let z=depth
+    if (depths[0] >= 0) {
+      const skull = 1 - (x / 0.527) ** 2 - ((y - 0.025) / 0.514) ** 2
+      z = Math.max(z, 0.446 * Math.sqrt(Math.max(0, skull)))
+    }
+    return [x,y,z+Math.sin(a)*bulge]
+  })
+  // 边线按可见轮廓描绘，左右发束的走向相反。
+  if (geo.attributes.normal.getZ((rows / 2) * (cols + 1) + cols / 4) < 0) {
+    const index = geo.index!
+    for (let i = 0; i < index.length; i += 3) [index[i + 1], index[i + 2]] = [index[i + 2], index[i + 1]]
+    geo.computeVertexNormals()
+  }
+  smoothRingSeam(geo, cols, rows)
+  geo.applyMatrix4(sculptMatrix)
+  part(parent, geo, color)
+  const uv = geo.attributes.uv
+  for (let i = 0; i < uv.count; i++) {
+    const crown = Math.sin(TAU * uv.getX(i)), t = uv.getY(i)
+    const shade = (0.68 + 0.32 * smooth(-0.2, 0.85, crown)) * (0.86 + 0.14 * smooth(0, 0.28, t))
+    setShade(geo, i, color, shade)
+  }
+}
+const HAIR_FRONT = new Model.Vector3(0, 0.10, 1)
 
-      headSurfacePoint(nx, ny, nz, p)
+// 齐肩和长发的后片是完整的发量，底缘向里卷回。纵向浅槽区分大束头发。
+function hairCurtain(h: Model.Group, color: number, long: boolean) {
+  // 只有前额需要发根衬底。后脑由后片本身包住，侧发和后片在头顶接合。
+  patch(h,color,(u,v) => {
+    const az = (u-0.5)*204
+    const edge = (long ? 44 : 31) * (1-smooth(28,79,Math.abs(az))) - 11*smooth(68,102,Math.abs(az))
+    return hp(az,edge+(90-edge)*v,1.032)
+  }, 32, 12)
+  // 高度、横向半径、前后半径、前方开口的半角
+  const rows = long ? [
+    [0.533,0.012,0.01,13],[0.512,0.19,0.17,16],[0.43,0.36,0.32,24],[0.30,0.46,0.38,37],
+    [0.12,0.536,0.431,56],[-0.04,0.55,0.423,61],[-0.21,0.512,0.405,60],[-0.37,0.53,0.39,57],
+    [-0.53,0.593,0.37,51],[-0.69,0.585,0.355,52],[-0.79,0.541,0.329,57],[-0.84,0.482,0.29,61],[-0.805,0.428,0.23,63],
+  ] : [
+    [0.523,0.012,0.01,15],[0.505,0.18,0.16,18],[0.44,0.34,0.31,25],[0.32,0.455,0.385,36],
+    [0.15,0.527,0.438,49],[-0.035,0.556,0.449,54],[-0.205,0.571,0.439,53],[-0.306,0.566,0.422,51],
+    [-0.388,0.531,0.387,49],[-0.430,0.475,0.337,49],[-0.424,0.422,0.282,52],[-0.380,0.393,0.243,56],
+  ]
+  function point(u: number, v: number, inset = 0): Point3 {
+    const step = (1 - v) * (rows.length - 1), k = Math.min(Math.floor(step), rows.length - 2), mix = step - k
+    const [y, rx, rz, gap] = rows[k].map((value, i) => Model.lerp(value, rows[k+1][i], mix))
+    const a = gap * RAD + u * (TAU - 2 * gap * RAD)
+    const flow = long ? 0.58 * Math.sin(v * TAU + a) : 0.48 * v
+    const strand = Math.cos(a * (long ? 11 : 13) + flow)
+    const flute = 0.018 * smooth(0, 0.17, rx) * strand
+    const hem = (long ? 0.055 : 0.016) * Math.cos(5 * a) * (1 - smooth(0, 0.42, v))
+    const earRoom = long ? 0 : 0.026 * smooth(-0.36,-0.22,y) * (1-smooth(-0.11,0.05,y))
+    return [(rx + flute + earRoom - inset) * Math.sin(a), y + hem, (rz + flute - inset) * Math.cos(a) - 0.027]
+  }
+  patch(h, color, (u, v) => point(u, v), 48, rows.length - 1)
+  patch(h, color - 0.036, (u,v) => point(1-u,v,0.051), 48, rows.length - 1)
+  patch(h, color, (u,v) => point(u,0,0.051*v), 48, 2)
+  for (const edge of [0, 1]) {
+    patch(h, color - 0.015, (u, v) => point(edge, v, (edge ? 1-u : u) * 0.055), 2, rows.length - 1)
+  }
+}
 
-      // Smooth radial hair-clump fluting (fades cleanly at crown pole so there's zero pinch!)
-      const fluteMask = smoothstep(v, 0.18, 0.55) * (isTuck ? 0.15 : 1)
-      const flute =
-        (Math.sin(phi * fluteFreq + v * 0.9) * 0.65 + Math.cos(phi * (fluteFreq * 1.5) - v * 0.7) * 0.35) *
-        fluteAmp *
-        fluteMask
-
-      const partDip = partFactor * Math.sin(clamp(v * 2.1, 0, Math.PI)) * smoothstep(cosP, -0.35, 0.55)
-
-      const edgeFade = isTuck ? -0.009 : 1 - 0.30 * smoothstep(v, 0.84, 1.0)
-      const crownBoost = cfg.crownLift * Math.pow(Math.max(0, cosT), 1.45)
-      // Keep center forehead hairline sleek so bangs blades sit flush and raid visors/goggles never clip
-      const foreheadSleek = cosP > 0.25 ? lerp(1, 0.44, smoothstep(cosP, 0.25, 0.85) * smoothstep(theta, 0.42, 1.22)) : 1
-
-      let lift = cfg.thickness * edgeFade * foreheadSleek + crownBoost + flute - partDip
-
-      if (cfg.curlWaves && !isTuck) {
-        // Lush, continuous multi-scale pillowy fluffy curl-cloud silhouette (strictly integer phi harmonics so u=0/1 seam is 100% watertight!)
-        const lobeA = Math.sin(phi * 6 + theta * 4.4) * Math.cos(theta * 4.2 - phi * 3)
-        const lobeB = Math.sin(phi * 10 - theta * 5.8 + 1.1) * Math.sin(theta * 5.2 + phi * 3)
-        const lobeC = Math.cos(phi * 4 + theta * 2.8)
-        const poleFade = smoothstep(theta, 0.28, 0.62)
-        const edgeSoft = 1 - 0.32 * smoothstep(v, 0.86, 1.0)
-        // Fuller fluffy waves around crown/sides/back, slightly gentler over forehead so eyes shine clearly
-        const puffScale = lerp(1.08, 0.60, smoothstep(cosP, 0.32, 0.88) * smoothstep(theta, 0.52, 1.24))
-        lift += (0.020 + (lobeA * 0.020 + lobeB * 0.014 + lobeC * 0.011) * poleFade) * edgeSoft * puffScale
-        // Soft fluffy cheek-framing volume on the lower sides & back
-        const sideCloud = smoothstep(theta, Math.PI * 0.36, Math.PI * 0.68) * (1 - smoothstep(cosP, 0.42, 0.86))
-        p.x *= 1 + sideCloud * 0.095
-        p.z *= 1 + sideCloud * 0.075
+// 扎发的颞部发束从发际向后梳起，围绕发圈逐渐汇拢。
+function gatheredHair(h: Model.Group, color: number) {
+  const crown = gridGeometry(48, 20, (u,v) => {
+    const az = 360*u-180, side = Math.abs(az)
+    const edge = 37 - 48*smooth(29,87,side) - 29*smooth(87,155,side)
+    const el = edge + (90-edge)*v
+    const flow = Math.cos(9*el*RAD + 2.6*(1-Math.cos(az*RAD)))
+    const flute = Math.sin(Math.PI*v) * smooth(29,85,side) * flow
+    return hp(az,el,1.064+0.020*flute)
+  })
+  smoothRingSeam(crown, 48, 20)
+  part(h,crown,color)
+  for (const s of [-1,1]) for (const el of [-22,5,32]) {
+    lock(h,color,[hp(s*73,el+8,1.046),hp(s*99,el+10,1.070),hp(s*130,el+18,1.074),hp(s*163,el+31,1.053)],0.088,0.030,'swept')
+  }
+}
+function sweptBangs(h: Model.Group, color: number, short = false) {
+  const d = short ? 18 : 0
+  const sweep = (root: number[], outside: number[][], inside: number[][], tip: number[], depths: number[], fullness: number) => {
+    const edge = (control: number[][]) => [root, ...control, tip]
+    fringeClump(h, color, [edge(outside), edge(inside)], depths, fullness)
+  }
+  sweep([278,57], [[220,32],[155,98]], [[291,84],[227,178]], [151,195-d], [0.05,0.418,0.348], 0.085)
+  sweep([279,57], [[249,50],[208,120]], [[306,63],[270,159]], [202,181-d], [0.09,0.434,0.40], 0.076)
+  sweep([279,57], [[285,85],[310,152]], [[338,35],[368,112]], [375,162-d], [0.05,0.355,0.25], 0.076)
+  for (const s of [-1,1]) {
+    lock(h, color, [hp(s*51,48,1.075),hp(s*63,27,1.09),hp(s*65,4,1.09),hp(s*62,short?-13:-20,1.055)], 0.076,0.060,'swept')
+  }
+}
+function hairTie(h: Model.Group, anchor: Point3, axis: Model.Vector3) {
+  const band = part(h, Model.torus(0.104,0.034,8,20), 0, true)
+  band.position.set(...anchor)
+  orient(band, new Model.Vector3(0, 0, 1), axis)
+}
+function tiedTail(h: Model.Group, color: number, s: number, high: boolean) {
+  const points: Point3[] = high ? [
+    [0.36,0.42,-0.18],[0.53,0.52,-0.29],[0.738,0.49,-0.33],[0.861,0.31,-0.33],
+    [0.852,0.105,-0.30],[0.786,-0.084,-0.25],[0.867,-0.271,-0.22],[0.844,-0.465,-0.19],[0.724,-0.53,-0.17],[0.639,-0.469,-0.16],
+  ] : [
+    [s*0.475,0.247,-0.146],[s*0.592,0.286,-0.174],[s*0.703,0.203,-0.188],[s*0.758,0.018,-0.185],
+    [s*0.710,-0.198,-0.166],[s*0.774,-0.355,-0.145],[s*0.767,-0.491,-0.12],[s*0.657,-0.546,-0.102],[s*0.611,-0.480,-0.09],
+  ]
+  const facing = new Model.Vector3(high ? 0.37 : s*0.21,0,1)
+  facing.normalize()
+  lock(h, color, points, high ? 0.17 : 0.138, high ? 0.129 : 0.110, 'plume', facing)
+  const sweep = points.map(([x,y,z], i): Point3 => {
+    const bow = Math.sin(Math.PI*i/(points.length-1))
+    return [x - s*0.058*bow, y+0.021*bow, z+0.076*bow]
+  })
+  lock(h, color + 0.009, sweep, high ? 0.082 : 0.067,0.065,'plume',facing)
+  const anchor = new Model.Vector3(...points[0]).lerp(new Model.Vector3(...points[1]),0.44)
+  const axis = new Model.Vector3(...points[1]).subtract(new Model.Vector3(...points[0]))
+  axis.normalize()
+  const root = high ? new Model.Vector3(0.20,0.30,-0.16) : new Model.Vector3(s*0.38,0.17,-0.10)
+  const join = anchor.clone().subtract(root), middle = root.clone().addScaledVector(join,0.56)
+  const knot = part(h, Model.sphere(1, 14, 10), color)
+  knot.position.copyFrom(middle)
+  knot.scale.set(0.109, join.length() * 0.60 + 0.045, 0.107)
+  join.normalize()
+  orient(knot, new Model.Vector3(0, 1, 0), join)
+  hairTie(h, anchor.toArray(), axis)
+}
+const HAIR_STYLES: Record<Hairstyle, (group: Model.Group, shade: number) => void> = {
+  swept(h, color) {
+    const hairline = [[-180,-44],[-104,-33],[-79,-16],[-57,2],[-40,12],[-27,23],[-14,24],[-2,22],
+      [13,34],[27,46],[39,34],[57,12],[78,-12],[105,-32],[180,-44]]
+    shell(h, color - 0.018, { k: 1.054, hairline: az => {
+      const i = Math.max(1, hairline.findIndex(([angle]) => angle >= az))
+      const [a, h0] = hairline[i - 1], [b, h1] = hairline[i]
+      return Model.lerp(h0, h1, smooth(a, b, az))
+    } })
+    for (const az of [123, 153, 183, 213, 243]) {
+      lock(h, color - 0.017, [hp(az - 14, 73), hp(az, 37, 1.05),
+        hp(az + 9, -6, 1.08), hp(az + 12, -48, 1.12)], 0.149, 0.067, 'swept')
+    }
+    const tuft = (left: number[][], right: number[][], depths: number[], fullness: number, shade = 0) =>
+      fringeClump(h, color + shade, [left, right], depths, fullness)
+    // 耳后低层和两侧向外翻起的短发。
+    tuft([[166,146],[117,149],[90,193],[83,222],[76,239],[76,261],[78,280]],
+      [[166,146],[178,168],[153,215],[133,240],[112,269],[92,287],[78,280]], [-0.10,-0.12,-0.07], 0.076,-0.026)
+    tuft([[125,187],[106,223],[111,265],[125,292],[139,321],[153,341],[166,345]],
+      [[125,187],[157,204],[179,261],[183,290],[187,312],[180,339],[166,345]], [-0.23,-0.26,-0.20], 0.081,-0.030)
+    tuft([[353,106],[381,119],[403,150],[405,180],[410,202],[391,220],[382,231]],
+      [[353,106],[346,133],[355,167],[364,188],[374,205],[379,222],[382,231]], [0.02,0.14,0.16], 0.066,-0.023)
+    tuft([[170,100],[114,111],[88,154],[77,191],[67,219],[56,235],[48,238]],
+      [[170,100],[170,162],[141,209],[114,233],[90,254],[56,271],[48,238]], [-0.08,-0.095,-0.06], 0.086,-0.012)
+    tuft([[213,57],[159,53],[118,83],[100,114],[81,146],[64,164],[43,166]],
+      [[213,57],[206,98],[162,145],[129,172],[91,204],[50,207],[43,166]], [-0.08,-0.13,-0.09], 0.091)
+    tuft([[260,55],[307,31],[352,58],[374,91],[392,118],[397,131],[418,137]],
+      [[260,55],[274,97],[324,131],[351,146],[381,166],[412,169],[418,137]], [-0.07,-0.075,-0.053], 0.090,-0.007)
+    tuft([[151,132],[111,141],[94,190],[101,228],[106,257],[127,280],[142,286]],
+      [[151,132],[167,154],[155,196],[143,224],[139,246],[137,269],[142,286]], [0.10,0.235,0.192], 0.072,-0.009)
+    tuft([[233,50],[173,51],[118,96],[100,147],[91,177],[89,208],[74,224]],
+      [[233,50],[209,97],[167,136],[152,167],[132,207],[100,240],[74,224]], [0.010,0.249,0.123], 0.102)
+    // 刘海从一处分缝分向两边，外侧长、眉间短。
+    tuft([[274,53],[224,40],[170,70],[147,117],[132,148],[127,200],[147,226]],
+      [[274,53],[270,94],[238,137],[201,166],[180,190],[158,218],[147,226]], [0.02,0.422,0.337], 0.085)
+    tuft([[283,54],[292,78],[293,99],[306,117],[325,144],[352,166],[375,174]],
+      [[283,54],[323,37],[362,78],[370,116],[376,141],[379,160],[375,174]], [0.03,0.308,0.268], 0.087,-0.004)
+    tuft([[280,52],[242,50],[219,93],[226,131],[229,151],[246,175],[256,183]],
+      [[280,52],[305,54],[315,90],[303,121],[296,149],[270,177],[256,183]], [0.04,0.417,0.404], 0.073)
+    tuft([[270,52],[218,33],[180,61],[158,91],[144,112],[134,122],[128,134]],
+      [[270,52],[260,85],[229,113],[195,133],[162,148],[136,149],[128,134]], [0.09,0.370,0.282], 0.088,0.005)
+    tuft([[281,53],[250,39],[219,63],[212,98],[205,130],[214,177],[217,196]],
+      [[281,53],[306,53],[311,95],[295,126],[281,155],[246,189],[217,196]], [0.085,0.460,0.425], 0.092,0.003)
+    tuft([[282,55],[278,22],[246,13],[197,18],[153,22],[132,9],[118,6]],
+      [[282,55],[259,67],[213,74],[178,64],[143,56],[112,28],[118,6]], [-0.055,-0.018,-0.046], 0.086,0.004)
+  },
+  crop(h, color) {
+    shell(h, color, { k: 1.04, front: 32, side: -4, back: -31 })
+    for (const az of [-143,-103,-72,76,110,147,182]) {
+      lock(h, color, [hp(az-35,66,1.035),hp(az-12,43,1.075),hp(az,19,1.066),hp(az+12,-5,1.035)],0.093,0.046,'swept')
+      if (Math.abs(az)>90) lock(h,color,[hp(az-22,34),hp(az-9,14,1.06),hp(az,-8,1.08),hp(az+8,-27,1.045)],0.113,0.048,'swept')
+    }
+    sweptBangs(h,color,true)
+  },
+  bob(h, color) {
+    hairCurtain(h, color, false)
+    for (const [az, end, w] of [[-48,6,0.130],[-22,8,0.112],[1,10,0.113],[24,11,0.101],[46,8,0.115]]) {
+      lock(h, color, [hp(az*0.33+12,80),hp(az*0.75+6,57,1.08),hp(az,32,1.10),hp(az,end,1.095)],w,0.068,'blunt')
+    }
+    for (const s of [-1,1]) {
+      lock(h, color, [hp(s*38,70,1.05),hp(s*54,38,1.09),[s*0.49,0.03,0.245],
+        [s*0.514,-0.218,0.22],[s*0.485,-0.355,0.192],[s*0.407,-0.401,0.19]],0.091,0.076,'plume')
+    }
+  },
+  long(h, color) {
+    hairCurtain(h,color,true)
+    for (const s of [-1,1]) {
+      const edges = [
+        [[244,98],[236,40],[199,34],[166,61],[124,91],[109,163],[65,205]],
+        [[244,98],[219,74],[199,98],[182,141],[159,194],[95,227],[65,205]],
+      ].map(edge => edge.map(([x,y]) => [244+s*(x-244),y]))
+      fringeClump(h,color,edges,[0.28,0.37,0.18],0.105)
+      lock(h,color,[[s*0.39,0.25,0.216],[s*0.492,0.061,0.217],[s*0.453,-0.147,0.23],
+        [s*0.472,-0.296,0.253],[s*0.55,-0.458,0.271],[s*0.538,-0.629,0.273],[s*0.452,-0.802,0.25]],0.104,0.071,'plume',HAIR_FRONT)
+    }
+  },
+  ponytail(h, color) {
+    gatheredHair(h,color)
+    tiedTail(h,color,1,true)
+    sweptBangs(h,color)
+  },
+  bun(h, color) {
+    gatheredHair(h,color)
+    const bun = Model.sphere(1, 32, 16), pos = bun.attributes.position
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+      const groove = 1 + 0.082 * Math.cos(8 * Math.atan2(x,z) + 2.8*y) * (1-y*y)
+      pos.setXYZ(i,x*0.245*groove,0.537+y*0.177,-0.152+z*0.200*groove)
+    }
+    bun.computeVertexNormals(); smoothRingSeam(bun, 32, 16)
+    part(h,bun,color)
+    for (let i=0; i<7; i++) {
+      const points = [-0.74,-0.24,0.27,0.68,0.92].map((y): Point3 => {
+        const a=i*TAU/7 + y*0.55, r=Math.sqrt(1-y*y)
+        return [0.245*r*Math.sin(a),0.537+0.177*y,-0.152+0.20*r*Math.cos(a)]
+      })
+      lock(h,color,points,0.065,0.033,'swept')
+    }
+    sweptBangs(h,color)
+    for (const s of [-1,1]) {
+      lock(h,color,[[s*0.405,0.192,0.192],[s*0.466,0.018,0.194],[s*0.435,-0.146,0.217],
+        [s*0.491,-0.275,0.22],[s*0.462,-0.367,0.241],[s*0.399,-0.422,0.246]],0.047,0.043,'plume',HAIR_FRONT)
+    }
+  },
+  curly(h, color) {
+    shell(h,color,{k:1.088,front:33,side:-7,back:-37})
+    for (const s of [-1,1]) {
+      lock(h,color,[hp(s*42,61),hp(s*60,42,1.075),hp(s*69,19,1.10),hp(s*73,-2,1.092),hp(s*77,-15,1.063)],0.119,0.062,'swept')
+    }
+    for (const [el, count, offset] of [[55,8,6],[27,10,15],[0,10,0],[-22,9,11]]) {
+      for (let i=0; i<count; i++) {
+        const az=(i/count*360+offset+180)%360-180
+        if (Math.abs(az)<116) continue
+        const a=az*RAD, base=hp(az,el,1.055), s=az>0?1:-1
+        const curve=[[-0.13,0.017,-0.053],[-0.077,0.054,0.004],[-0.006,0.031,0.041],
+          [0.042,-0.018,0.060],[0.104,-0.039,0.072],[0.137,-0.009,0.078],[0.132,0.031,0.071]]
+        const points=curve.map(([side,y,out]): Point3 =>[base[0]+s*side*Math.cos(a)+out*Math.sin(a),
+          base[1]+y,base[2]-s*side*Math.sin(a)+out*Math.cos(a)])
+        lock(h,color + (i%3-1)*0.006,points,0.093,0.065,'swept',new Model.Vector3(Math.sin(a),0.15,Math.cos(a)))
       }
-
-      if (cfg.bobFlare && !isTuck) {
-        // Lush, silky Animal Crossing tulip/bell bob curling softly inward toward the jawline
-        const belowMid = smoothstep(theta, Math.PI * 0.34, Math.PI * 0.74)
-        const curlIn = smoothstep(theta, Math.PI * 0.70, maxTheta)
-        const sideWrap = 1 - smoothstep(cosP, 0.52, 0.88)
-        const skirtWave = 1 + Math.sin(phi * 10 + 0.4) * 0.020 * belowMid * sideWrap
-        const puff = cfg.bobFlare * belowMid * sideWrap * (1 - 0.62 * curlIn)
-        p.x *= (1 + puff * 1.10) * skirtWave
-        p.z *= (1 + puff * 0.85) * skirtWave
-        p.y -= belowMid * sideWrap * 0.048
-        if (curlIn > 0) {
-          p.x *= 1 - curlIn * 0.12 * sideWrap
-          p.z *= 1 - curlIn * 0.08 * sideWrap
-        }
-      }
-
-      const len = Math.max(0.001, p.length())
-      p.addScaledVector(p.clone().scale(1 / len), lift)
-
-      const idx = iv * stride + iu
-      positions[idx * 3] = p.x
-      positions[idx * 3 + 1] = p.y
-      positions[idx * 3 + 2] = p.z
-      uvs[idx * 2] = u * 2.5
-      uvs[idx * 2 + 1] = 1 - v * (cfg.pullTight ? 0.92 : 1.0)
     }
-  }
-
-  for (let iv = 0; iv < totalRings - 1; iv++) {
-    for (let iu = 0; iu < segU; iu++) {
-      const a = iv * stride + iu
-      const b = a + stride
-      indices.push(a, b, a + 1, a + 1, b, b + 1)
+    // 卷发参考格的眉、耳与脸颊对齐后，逐层刻出有回勾的卷尖。
+    const curl = (left: number[][], right: number[][], depth: number[], width: number, shade = 0) => {
+      const edges=[left,right].map(edge=>edge.map(([x,y])=>[x+28,y-7]))
+      fringeClump(h,color + shade,edges,depth,width)
     }
-  }
-
-  const geo = new Model.Geometry()
-    .setAttribute('position', Model.floats(positions, 3))
-    .setAttribute('uv', Model.floats(uvs, 2))
-    .setIndex(indices)
-  geo.computeVertexNormals()
-  return geo
+    for (const [x,y] of [[17,197],[30,259],[60,289]]) {
+      curl([[x+100,y-85],[x+62,y-96],[x+27,y-54],[x+20,y-17],[x+17,y+4],[x+4,y+15],[x,y]],
+        [[x+100,y-85],[x+111,y-19],[x+71,y+21],[x+42,y+34],[x+12,y+46],[x-11,y+24],[x,y]],[-0.12,-0.062,-0.042],0.075,-0.017)
+    }
+    curl([[281,62],[320,41],[350,86],[355,112],[360,127],[368,130],[370,117]],
+      [[281,62],[290,107],[324,144],[345,158],[373,178],[397,137],[370,117]],[-0.022,0.071,0.070],0.083,-0.010)
+    curl([[333,134],[359,131],[367,152],[371,172],[373,187],[383,192],[386,177]],
+      [[333,134],[329,161],[339,194],[354,209],[380,231],[405,192],[386,177]],[0.04,0.118,0.108],0.067,-0.018)
+    curl([[123,158],[80,156],[69,215],[77,243],[83,268],[104,286],[118,292]],
+      [[123,158],[146,179],[134,209],[123,234],[112,253],[113,278],[118,292]],[0.087,0.253,0.174],0.065,-0.019)
+    curl([[339,138],[329,131],[320,154],[324,179],[325,204],[337,225],[341,250]],
+      [[339,138],[360,141],[366,168],[361,193],[357,217],[349,238],[341,250]],[0.10,0.234,0.193],0.060,-0.016)
+    curl([[206,64],[155,42],[105,66],[83,94],[61,122],[47,134],[45,111]],
+      [[206,64],[186,113],[125,153],[84,159],[39,171],[15,133],[45,111]],[-0.022,0.09,0.01],0.085,-0.006)
+    curl([[218,67],[163,49],[111,83],[88,124],[72,157],[85,227],[58,211]],
+      [[218,67],[216,122],[150,139],[131,184],[116,237],[49,263],[58,211]],[0.027,0.321,0.16],0.093)
+    curl([[244,65],[194,39],[155,65],[137,101],[119,135],[113,151],[99,134]],
+      [[244,65],[237,107],[195,142],[176,164],[144,206],[78,170],[99,134]],[0.082,0.397,0.303],0.089,0.004)
+    curl([[266,83],[274,55],[309,57],[327,83],[349,114],[337,170],[363,168]],
+      [[266,83],[251,97],[258,121],[264,121],[291,92],[294,151],[304,173],[320,203],[362,211],[363,168]],[0.114,0.387,0.283],0.085)
+    curl([[258,76],[228,52],[187,76],[179,108],[169,153],[201,178],[180,197]],
+      [[258,76],[272,97],[253,103],[247,103],[238,124],[256,190],[180,197]],[0.136,0.449,0.411],0.098,0.006)
+    curl([[262,73],[232,40],[189,36],[155,49],[129,64],[100,67],[105,42]],
+      [[262,73],[241,83],[199,75],[168,88],[125,111],[61,101],[105,42]],[-0.032,0.059,0.036],0.076,0.004)
+    curl([[265,79],[266,36],[233,11],[203,13],[179,12],[157,25],[157,39]],
+      [[265,79],[244,61],[230,39],[203,36],[182,32],[164,39],[157,39]],[-0.052,0.006,0.040],0.071)
+  },
+  twintails(h, color) {
+    gatheredHair(h,color)
+    for (const side of [-1,1]) tiedTail(h,color,side,false)
+    sweptBangs(h,color)
+  },
 }
+const sculptures = new Map<Hairstyle, { hair: Model.Geometry; ties: Model.Geometry | null }>()
 
-/**
- * Sculpted Nintendo/ACNH flat-backed curved hair-blade ribbon!
- * Uses a strict right-handed frame (side × out = +tan) so every triangle faces OUTWARD
- * cleanly with zero backface culling: sleek flat-ish back hugging the head, softly arched
- * outer ridge, crisp wispy teardrop point, and root-to-tip combed UVs.
- */
-function createHairBladeGeometry(
-  points: Model.Vector3[],
-  widths: number[],
-  thicknesses: number[],
-  outwardDirs?: Model.Vector3[],
-  steps = 14,
-  profileSides = 10,
-  tension = 0.5,
-): Model.Geometry {
-  const nPts = points.length
-  const samplePos = (t: number) => {
-    const u = clamp(t, 0, 1) * (nPts - 1)
-    const i = Math.min(nPts - 2, Math.floor(u))
-    const s = u - i
-    const p0 = points[Math.max(0, i - 1)]!
-    const p1 = points[i]!
-    const p2 = points[i + 1]!
-    const p3 = points[Math.min(nPts - 1, i + 2)]!
-    const c = (k: 'x' | 'y' | 'z') =>
-      (2 * s * s * s - 3 * s * s + 1) * p1[k] +
-      (s * s * s - 2 * s * s + s) * tension * (p2[k] - p0[k]) +
-      (-2 * s * s * s + 3 * s * s) * p2[k] +
-      (s * s * s - s * s) * tension * (p3[k] - p1[k])
-    return new Vector3(c('x'), c('y'), c('z'))
+export function sculptedHair(style: Hairstyle) {
+  const cached = sculptures.get(style)
+  if (cached) return cached
+
+  const group = new Model.Group()
+  HAIR_STYLES[style](group, 0)
+  const hair: Model.Geometry[] = [], ties: Model.Geometry[] = []
+  for (const object of group.children as Model.Mesh[]) {
+    const target = object.material === tie ? ties : hair
+    target.push(object.geometry.applyMatrix4(object.readMatrix()))
   }
-  const sampleScalar = (arr: number[], t: number) => {
-    const u = clamp(t, 0, 1) * (arr.length - 1)
-    const i = Math.min(arr.length - 2, Math.floor(u))
-    return lerp(arr[i]!, arr[i + 1]!, u - i)
-  }
-  const sampleOut = (t: number, center: Model.Vector3) => {
-    if (!outwardDirs) return center.clone().normalize()
-    const u = clamp(t, 0, 1) * (outwardDirs.length - 1)
-    const i = Math.min(outwardDirs.length - 2, Math.floor(u))
-    const s = u - i
-    return outwardDirs[i]!.clone().lerp(outwardDirs[i + 1]!, s).normalize()
-  }
-
-  const positions: number[] = []
-  const uvs: number[] = []
-  const indices: number[] = []
-  const sideVec = new Vector3()
-  const outVec = new Vector3()
-  const stride = profileSides + 1
-
-  const pushRing = (center: Model.Vector3, side: Model.Vector3, out: Model.Vector3, w: number, th: number, vCoord: number) => {
-    for (let col = 0; col <= profileSides; col++) {
-      const frac = col / profileSides
-      const ang = frac * Math.PI * 2
-      const cosA = Math.cos(ang)
-      const sinA = Math.sin(ang)
-      const sx = cosA * w
-      const sy = sinA >= 0 ? Math.pow(sinA, 0.85) * th : -Math.pow(-sinA, 1.35) * th * 0.45
-      positions.push(
-        center.x + side.x * sx + out.x * sy,
-        center.y + side.y * sx + out.y * sy,
-        center.z + side.z * sx + out.z * sy,
-      )
-      uvs.push(frac * 0.45, vCoord)
-    }
-  }
-
-  const totalRings = steps + 3
-  for (let row = 0; row <= steps; row++) {
-    const t = row / steps
-    const center = samplePos(t)
-    const tan = samplePos(Math.min(1, t + 0.008)).subtract(samplePos(Math.max(0, t - 0.008))).normalize()
-    const rawOut = sampleOut(t, center)
-    Vector3.cross(rawOut, tan, sideVec)
-    if (sideVec.lengthSquared() < 1e-6) {
-      Vector3.cross(new Vector3(0, 1, 0), tan, sideVec)
-    }
-    sideVec.normalize()
-    Vector3.cross(tan, sideVec, outVec)
-    outVec.normalize()
-    if (Vector3.dot(outVec, rawOut) < 0) {
-      outVec.scale(-1)
-      sideVec.scale(-1)
-    }
-
-    const w = sampleScalar(widths, t)
-    const th = sampleScalar(thicknesses, t)
-
-    if (row === 0) {
-      const rootCap = center.clone().addScaledVector(tan, -th * 0.4)
-      pushRing(rootCap, sideVec, outVec, 0.0005, 0.0005, 1)
-    }
-    pushRing(center, sideVec, outVec, w, th, 1 - t)
-    if (row === steps) {
-      const tipCap = center.clone().addScaledVector(tan, Math.max(w, th) * 0.65)
-      pushRing(tipCap, sideVec, outVec, 0.0005, 0.0005, 0)
-    }
-  }
-
-  for (let r = 0; r < totalRings - 1; r++) {
-    for (let col = 0; col < profileSides; col++) {
-      const a = r * stride + col
-      const b = a + stride
-      indices.push(a, a + 1, b, a + 1, b + 1, b)
-    }
-  }
-
-  const geo = new Model.Geometry()
-    .setAttribute('position', Model.floats(positions, 3))
-    .setAttribute('uv', Model.floats(uvs, 2))
-    .setIndex(indices)
-  geo.computeVertexNormals()
-  return geo
-}
-
-/** Projects a sculpted hair-blade smoothly onto the forehead/face contour. */
-function foreheadBlade(
-  xyLiftPoints: [number, number, number][],
-  widths: number[],
-  thicknesses: number[],
-  steps = 12,
-): Model.Geometry {
-  const pts: Model.Vector3[] = []
-  const outs: Model.Vector3[] = []
-  for (const [x, y, lift] of xyLiftPoints) {
-    const p = new Vector3()
-    const n = new Vector3()
-    projectOnHeadFront(x, y, lift, p, n)
-    pts.push(p)
-    outs.push(n)
-  }
-  return createHairBladeGeometry(pts, widths, thicknesses, outs, steps, 10)
-}
-
-/**
- * Sculpted gently twisted/coiled Animal Crossing top-bun (chignon) with organic
- * wrapped strand flutes so it looks like wound hair rather than a plain sphere!
- */
-function createTwistedBunGeometry(rx = 0.172, ry = 0.148, rz = 0.162, segU = 36, segV = 20): Model.Geometry {
-  const positions: number[] = []
-  const uvs: number[] = []
-  const indices: number[] = []
-
-  for (let iv = 0; iv <= segV; iv++) {
-    const v = iv / segV
-    const theta = v * Math.PI
-    const sinT = Math.sin(theta)
-    const cosT = Math.cos(theta)
-    for (let iu = 0; iu <= segU; iu++) {
-      const u = iu / segU
-      const phi = u * Math.PI * 2
-      const spiral = Math.sin(phi * 8 + v * 7.5) * 0.040 + Math.cos(phi * 4 - v * 5.0) * 0.024
-      const waistPinch = 1 - 0.12 * smoothstep(-cosT, 0.35, 0.95)
-      const topDimple = 1 - 0.05 * Math.exp(-Math.pow(theta / 0.38, 2))
-      const rMod = (1 + spiral * Math.sin(theta)) * waistPinch * topDimple
-
-      const x = Math.sin(phi) * sinT * rx * rMod
-      const y = cosT * ry * topDimple
-      const z = Math.cos(phi) * sinT * rz * rMod
-      positions.push(x, y, z)
-      uvs.push(v * 1.4, (u + v * 0.35) * 1.6)
-    }
-  }
-  const stride = segU + 1
-  for (let iv = 0; iv < segV; iv++) {
-    for (let iu = 0; iu < segU; iu++) {
-      const a = iv * stride + iu
-      const b = a + stride
-      indices.push(a, b, a + 1, a + 1, b, b + 1)
-    }
-  }
-  const geo = new Model.Geometry()
-    .setAttribute('position', Model.floats(positions, 3))
-    .setAttribute('uv', Model.floats(uvs, 2))
-    .setIndex(indices)
-  geo.computeVertexNormals()
-  return geo
-}
-
-/**
- * Sculpted soft fluted ponytail cascade strand with wispy feathered tip & natural flow.
- */
-function createPonytailLock(
-  points: Model.Vector3[],
-  radiiX: number[],
-  radiiZ: number[],
-  flutes = 8,
-  steps = 20,
-  sides = 16,
-): Model.Geometry {
-  const nPts = points.length
-  const samplePos = (t: number) => {
-    const u = clamp(t, 0, 1) * (nPts - 1)
-    const i = Math.min(nPts - 2, Math.floor(u))
-    const s = u - i
-    const p0 = points[Math.max(0, i - 1)]!
-    const p1 = points[i]!
-    const p2 = points[i + 1]!
-    const p3 = points[Math.min(nPts - 1, i + 2)]!
-    const c = (k: 'x' | 'y' | 'z') =>
-      (2 * s * s * s - 3 * s * s + 1) * p1[k] +
-      (s * s * s - 2 * s * s + s) * 0.5 * (p2[k] - p0[k]) +
-      (-2 * s * s * s + 3 * s * s) * p2[k] +
-      (s * s * s - s * s) * 0.5 * (p3[k] - p1[k])
-    return new Vector3(c('x'), c('y'), c('z'))
-  }
-  const sampleVal = (arr: number[], t: number) => {
-    const u = clamp(t, 0, 1) * (arr.length - 1)
-    const i = Math.min(arr.length - 2, Math.floor(u))
-    return lerp(arr[i]!, arr[i + 1]!, u - i)
-  }
-
-  const positions: number[] = []
-  const uvs: number[] = []
-  const indices: number[] = []
-  const right = new Vector3()
-  const back = new Vector3()
-  const stride = sides + 1
-  const totalRings = steps + 3
-
-  const pushRing = (center: Model.Vector3, rVec: Model.Vector3, bVec: Model.Vector3, rx: number, rz: number, t: number) => {
-    const fluteAmt = 0.078 * Math.sin(t * Math.PI)
-    for (let col = 0; col <= sides; col++) {
-      const frac = col / sides
-      const ang = frac * Math.PI * 2
-      const mod = 1 + Math.sin(ang * flutes + t * 2.0) * fluteAmt
-      const ca = Math.cos(ang) * rx * mod
-      const sa = Math.sin(ang) * rz * mod
-      positions.push(center.x + rVec.x * ca + bVec.x * sa, center.y + rVec.y * ca + bVec.y * sa, center.z + rVec.z * ca + bVec.z * sa)
-      uvs.push(frac * 1.4, 1 - t)
-    }
-  }
-
-  for (let row = 0; row <= steps; row++) {
-    const t = row / steps
-    const center = samplePos(t)
-    const tan = samplePos(Math.min(1, t + 0.008)).subtract(samplePos(Math.max(0, t - 0.008))).normalize()
-    Vector3.cross(new Vector3(0, 0, -1), tan, right)
-    if (right.lengthSquared() < 0.05) right.set(1, 0, 0)
-    else right.normalize()
-    Vector3.cross(tan, right, back); back.normalize()
-
-    const rx = sampleVal(radiiX, t)
-    const rz = sampleVal(radiiZ, t)
-    if (row === 0) pushRing(center.clone().addScaledVector(tan, -0.02), right, back, 0.001, 0.001, 0)
-    pushRing(center, right, back, rx, rz, t)
-    if (row === steps) pushRing(center.clone().addScaledVector(tan, 0.035), right, back, 0.0005, 0.0005, 1)
-  }
-
-  for (let r = 0; r < totalRings - 1; r++) {
-    for (let col = 0; col < sides; col++) {
-      const a = r * stride + col
-      const b = a + stride
-      indices.push(a, a + 1, b, a + 1, b + 1, b)
-    }
-  }
-  const geo = new Model.Geometry()
-    .setAttribute('position', Model.floats(positions, 3))
-    .setAttribute('uv', Model.floats(uvs, 2))
-    .setIndex(indices)
-  geo.computeVertexNormals()
-  return geo
-}
-
-/** Sculpted full-coverage Animal Crossing: New Horizons hairstyles with silky strand depth & feathered blades. */
-export function createHair(a: CharacterAppearance, material: (color: string) => Model.Surface) {
-  const root = new Model.Group()
-  root.name = 'hair'
-  const style = a.hairstyle ?? 'swept'
-  const scrunchieColor = tint(a.color, '#5c3f49', 0.36)
-  const ribbonAccent = tint(scrunchieColor, '#fff4ea', 0.25)
-
-  const addPart = (geometry: Model.Geometry, color = a.hair, position: Point = [0, 0, 0]) => {
-    const part = new Model.Mesh(geometry, material(color))
-    part.position.set(...position)
-    part.castShadow = true
-    part.receiveShadow = true
-    part.renderOrder = 2
-    root.add(part)
-    return part
-  }
-
-  // Soft tapered cheek-framing sideburns tucked neatly in front of the ears
-  const addSideburns = (length = 0.135, width = 0.038, curvedIn = false) => {
-    for (const side of [-1, 1]) {
-      const pts = [
-        new Vector3(side * 0.342, 0.145, 0.072),
-        new Vector3(side * 0.366, 0.045, 0.092),
-        new Vector3(side * (curvedIn ? 0.346 : 0.356), 0.045 - length * 0.62, curvedIn ? 0.125 : 0.102),
-        new Vector3(side * (curvedIn ? 0.312 : 0.336), 0.045 - length, curvedIn ? 0.150 : 0.114),
-      ]
-      addPart(createHairBladeGeometry(pts, [width, width * 0.90, width * 0.56, 0.008], [0.017, 0.015, 0.011, 0.005], undefined, 10, 8))
-    }
-  }
-
-  if (style === 'swept') {
-    // Classic Animal Crossing protagonist swept short cut: side-parted fluted crown, graceful diagonal swept bangs & perky twin-leaf cowlick!
-    addPart(createHairShellGeometry({
-      frontReach: Math.PI * 0.352,
-      sideReach: Math.PI * 0.56,
-      backReach: Math.PI * 0.745,
-      earArch: 0.14,
-      thickness: 0.032,
-      crownLift: 0.030,
-      fluteFreq: 14,
-      fluteAmp: 0.0052,
-      partPhi: -0.52,
-      partDepth: 0.015,
-      bangsProfile: aNorm =>
-        0.068 * Math.exp(-Math.pow((aNorm - 0.24) / 0.52, 2)) +
-        0.042 * Math.exp(-Math.pow((aNorm + 0.50) / 0.36, 2)),
-      // Smoothly scalloped feathered nape hairline right on the shell (no pasted-on tabs!)
-      napeProfile: aNorm => Math.cos((aNorm - Math.PI) * 5) * 0.045 + Math.cos((aNorm - Math.PI) * 2) * 0.024,
-    }))
-    addSideburns(0.13, 0.038)
-
-    // Layered flat-backed sweeping crescent bangs radiating cleanly from the left side part!
-    addPart(foreheadBlade(
-      [[-0.19, 0.275, 0.009], [-0.02, 0.192, 0.013], [0.135, 0.135, 0.013], [0.245, 0.102, 0.010]],
-      [0.052, 0.066, 0.048, 0.008],
-      [0.012, 0.013, 0.011, 0.005],
-      12,
-    ))
-    addPart(foreheadBlade(
-      [[-0.16, 0.255, 0.010], [-0.055, 0.172, 0.013], [0.06, 0.112, 0.010]],
-      [0.046, 0.054, 0.009],
-      [0.012, 0.013, 0.005],
-      10,
-    ))
-    addPart(foreheadBlade(
-      [[-0.21, 0.245, 0.010], [-0.25, 0.165, 0.013], [-0.205, 0.102, 0.010]],
-      [0.042, 0.046, 0.008],
-      [0.012, 0.012, 0.005],
-      10,
-    ))
-
-    // Iconic Animal Crossing perky sculpted twin-leaf cowlick on the crown
-    addPart(createHairBladeGeometry(
-      [new Vector3(-0.04, 0.370, 0.018), new Vector3(0.015, 0.438, 0.030), new Vector3(0.100, 0.448, 0.014), new Vector3(0.160, 0.412, -0.006)],
-      [0.034, 0.038, 0.022, 0.005],
-      [0.016, 0.016, 0.010, 0.004],
-      [new Vector3(0, 1, 0.2), new Vector3(0, 1, 0.2), new Vector3(0.2, 1, 0), new Vector3(0.4, 0.9, 0)],
-      10,
-      8,
-    ))
-    addPart(createHairBladeGeometry(
-      [new Vector3(-0.06, 0.368, 0.010), new Vector3(-0.105, 0.412, 0.012), new Vector3(-0.152, 0.398, 0.002)],
-      [0.024, 0.022, 0.005],
-      [0.012, 0.010, 0.004],
-      [new Vector3(-0.2, 1, 0.1), new Vector3(-0.3, 1, 0.1), new Vector3(-0.5, 0.9, 0)],
-      8,
-      8,
-    ))
-  } else if (style === 'crop') {
-    // Airy, fluffy Animal Crossing feathered boyish short crop with sleek layered V-wedge bangs & smooth scalloped nape!
-    addPart(createHairShellGeometry({
-      frontReach: Math.PI * 0.378,
-      sideReach: Math.PI * 0.56,
-      backReach: Math.PI * 0.735,
-      earArch: 0.15,
-      thickness: 0.028,
-      crownLift: 0.028,
-      fluteFreq: 16,
-      fluteAmp: 0.0054,
-      partPhi: 0.18,
-      partDepth: 0.010,
-      bangsProfile: aNorm => {
-        const waves = 0.030 * Math.cos(aNorm * 6.0)
-        const partGap = -0.044 * Math.exp(-Math.pow((aNorm - 0.18) / 0.085, 2))
-        return 0.012 + waves + partGap
-      },
-      napeProfile: aNorm => Math.cos((aNorm - Math.PI) * 6) * 0.044 + Math.cos((aNorm - Math.PI) * 2) * 0.020,
-    }))
-    addSideburns(0.115, 0.036)
-
-    // Sleek, outward-facing tapered leaf-wedge fringe locks (airy ACNH choppy bangs, clears raid visors!)
-    const cropFeathers: [startX: number, endX: number, tipY: number, width: number][] = [
-      [-0.22, -0.245, 0.112, 0.042],
-      [-0.12, -0.145, 0.098, 0.048],
-      [-0.01, -0.032, 0.095, 0.050],
-      [0.10, 0.125, 0.100, 0.046],
-      [0.21, 0.238, 0.112, 0.040],
-    ]
-    for (const [sx, ex, ty, w] of cropFeathers) {
-      addPart(foreheadBlade(
-        [[sx, 0.248, 0.008], [lerp(sx, ex, 0.55), 0.172, 0.010], [ex, ty, 0.008]],
-        [w * 0.84, w, 0.007],
-        [0.010, 0.011, 0.004],
-        10,
-      ))
-    }
-    // Subtle playful tousled crown tuft
-    addPart(createHairBladeGeometry(
-      [new Vector3(0.02, 0.365, -0.01), new Vector3(0.068, 0.414, -0.015), new Vector3(0.130, 0.398, -0.025)],
-      [0.034, 0.032, 0.006],
-      [0.015, 0.013, 0.004],
-      [new Vector3(0.1, 1, 0), new Vector3(0.2, 1, 0), new Vector3(0.4, 0.9, 0)],
-      8,
-      8,
-    ))
-  } else if (style === 'bob') {
-    // Iconic Animal Crossing silky plush tulip bob — one seamless sculpted continuous volume with airy notched bangs & crown parting!
-    addPart(createHairShellGeometry({
-      frontReach: Math.PI * 0.435,
-      sideReach: Math.PI * 0.83,
-      backReach: Math.PI * 0.84,
-      earArch: 0,
-      thickness: 0.038,
-      crownLift: 0.030,
-      fluteFreq: 18,
-      fluteAmp: 0.0045,
-      partPhi: 0.14,
-      partDepth: 0.013,
-      bobFlare: 0.150,
-      bangsProfile: aNorm => {
-        // Airy sculpted Animal Crossing wispy-parted curtain bangs right on the seamless bob edge (zero bump pips!)
-        const partMain = -0.082 * Math.exp(-Math.pow((aNorm - 0.15) / 0.068, 2))
-        const partLeft = -0.052 * Math.exp(-Math.pow((aNorm + 0.24) / 0.062, 2))
-        const partRight = -0.038 * Math.exp(-Math.pow((aNorm - 0.44) / 0.062, 2))
-        const cheekDrop = 0.090 * Math.exp(-Math.pow((Math.abs(aNorm) - 0.72) / 0.22, 2))
-        return 0.026 + partMain + partLeft + partRight + cheekDrop
-      },
-      napeProfile: aNorm => Math.cos((aNorm - Math.PI) * 6) * 0.016,
-    }, 76, 30))
-  } else if (style === 'ponytail') {
-    // High bouncy Animal Crossing ponytail: pulled-back fluted crown, graceful parted bangs, ribbon-bow scrunchie & 3-layer swishy cascade!
-    addPart(createHairShellGeometry({
-      frontReach: Math.PI * 0.352,
-      sideReach: Math.PI * 0.57,
-      backReach: Math.PI * 0.76,
-      earArch: 0.15,
-      thickness: 0.030,
-      crownLift: 0.026,
-      fluteFreq: 18,
-      fluteAmp: 0.0042,
-      partPhi: 0,
-      partDepth: 0.014,
-      pullTight: true,
-      bangsProfile: aNorm => {
-        const centerPart = -0.048 * Math.exp(-Math.pow(aNorm / 0.22, 2))
-        const curtainSweep = 0.095 * Math.exp(-Math.pow((Math.abs(aNorm) - 0.58) / 0.32, 2))
-        return centerPart + curtainSweep
-      },
-      napeProfile: aNorm => Math.cos((aNorm - Math.PI) * 5) * 0.032,
-    }))
-    addSideburns(0.155, 0.032, true)
-
-    // Graceful outward-facing sweeping curtain bangs framing both temples!
-    for (const side of [-1, 1]) {
-      addPart(foreheadBlade(
-        [[side * 0.012, 0.278, 0.008], [side * 0.135, 0.212, 0.013], [side * 0.252, 0.125, 0.013], [side * 0.312, 0.042, 0.009]],
-        [0.036, 0.060, 0.052, 0.008],
-        [0.012, 0.014, 0.012, 0.005],
-        12,
-      ))
-      addPart(foreheadBlade(
-        [[side * 0.018, 0.262, 0.009], [side * 0.092, 0.186, 0.013], [side * 0.162, 0.118, 0.009]],
-        [0.026, 0.034, 0.007],
-        [0.010, 0.011, 0.004],
-        10,
-      ))
-    }
-
-    // Raised chunky ribbon scrunchie + sculpted bow ears peeking charmingly above the crown!
-    const band = addPart(Model.torus(0.088, 0.030, 10, 24), scrunchieColor, [0, 0.255, -0.275])
-    band.rotation.x = Math.PI * 0.36
-    for (const side of [-1, 1]) {
-      const bowLoop = addPart(Model.sphere(1, 14, 10), ribbonAccent, [side * 0.072, 0.308, -0.295])
-      bowLoop.scale.set(0.056, 0.036, 0.024)
-      bowLoop.rotation.z = side * -0.32
-      bowLoop.rotation.y = side * 0.28
-    }
-
-    // Lush 3-strand multi-layered swishy ponytail cascade!
-    addPart(createPonytailLock(
-      [
-        new Vector3(0, 0.265, -0.275),
-        new Vector3(0, 0.335, -0.375),
-        new Vector3(0, 0.205, -0.468),
-        new Vector3(0, -0.015, -0.472),
-        new Vector3(0, -0.205, -0.435),
-        new Vector3(0, -0.315, -0.475),
-      ],
-      [0.072, 0.122, 0.145, 0.122, 0.072, 0.014],
-      [0.064, 0.100, 0.110, 0.092, 0.054, 0.012],
-      8,
-      20,
-      16,
-    ))
-    // Two soft flanking outward-facing side-swish ribbons fanning gently off the main ponytail!
-    for (const side of [-1, 1]) {
-      addPart(createHairBladeGeometry(
-        [
-          new Vector3(side * 0.032, 0.275, -0.295),
-          new Vector3(side * 0.098, 0.285, -0.392),
-          new Vector3(side * 0.132, 0.125, -0.452),
-          new Vector3(side * 0.114, -0.085, -0.435),
-          new Vector3(side * 0.138, -0.220, -0.450),
-        ],
-        [0.034, 0.056, 0.058, 0.042, 0.008],
-        [0.022, 0.026, 0.024, 0.018, 0.006],
-        [new Vector3(side, 0.4, -0.6), new Vector3(side, 0.25, -0.7), new Vector3(side, 0, -0.7), new Vector3(side, -0.1, -0.7), new Vector3(side, -0.2, -0.7)],
-        14,
-        10,
-      ))
-    }
-  } else if (style === 'bun') {
-    // Cozy Animal Crossing twisted chignon top-bun: pulled-up fluted scalp, graceful swept bangs, spiraled bun & woven scrunchie!
-    addPart(createHairShellGeometry({
-      frontReach: Math.PI * 0.345,
-      sideReach: Math.PI * 0.56,
-      backReach: Math.PI * 0.76,
-      earArch: 0.15,
-      thickness: 0.030,
-      crownLift: 0.026,
-      fluteFreq: 18,
-      fluteAmp: 0.0044,
-      partPhi: -0.42,
-      partDepth: 0.012,
-      pullTight: true,
-      bangsProfile: aNorm =>
-        0.068 * Math.exp(-Math.pow((aNorm - 0.22) / 0.52, 2)) +
-        0.045 * Math.exp(-Math.pow((aNorm + 0.52) / 0.36, 2)),
-      napeProfile: aNorm => Math.cos((aNorm - Math.PI) * 5) * 0.032,
-    }))
-    addSideburns(0.145, 0.032, true)
-
-    // Graceful outward-facing layered side-swept bangs!
-    addPart(foreheadBlade(
-      [[-0.17, 0.270, 0.009], [-0.02, 0.198, 0.013], [0.135, 0.142, 0.013], [0.248, 0.102, 0.009]],
-      [0.050, 0.064, 0.050, 0.008],
-      [0.013, 0.014, 0.011, 0.005],
-      12,
-    ))
-    addPart(foreheadBlade(
-      [[-0.19, 0.242, 0.010], [-0.255, 0.152, 0.013], [-0.295, 0.072, 0.010]],
-      [0.040, 0.048, 0.008],
-      [0.012, 0.013, 0.005],
-      10,
-    ))
-    addPart(foreheadBlade(
-      [[-0.12, 0.248, 0.010], [-0.04, 0.168, 0.013], [0.055, 0.116, 0.009]],
-      [0.040, 0.044, 0.008],
-      [0.011, 0.012, 0.004],
-      10,
-    ))
-
-    // Chunky woven scrunchie + tiny ribbon bow at bun base
-    const band = addPart(Model.torus(0.118, 0.030, 10, 24), scrunchieColor, [0, 0.348, -0.095])
-    band.rotation.x = Math.PI * 0.44
-    for (const side of [-1, 1]) {
-      const bow = addPart(Model.sphere(1, 14, 10), ribbonAccent, [side * 0.072, 0.362, 0.015])
-      bow.scale.set(0.046, 0.030, 0.020)
-      bow.rotation.z = side * -0.28
-    }
-
-    // Lush spiraled & twisted chignon bun
-    addPart(createTwistedBunGeometry(0.172, 0.150, 0.162, 36, 20), a.hair, [0, 0.445, -0.105])
-    // Playful soft curled loose hair wisp peeking off the bun
-    addPart(createHairBladeGeometry(
-      [new Vector3(0.07, 0.515, -0.08), new Vector3(0.158, 0.548, -0.09), new Vector3(0.215, 0.505, -0.11)],
-      [0.032, 0.028, 0.006],
-      [0.016, 0.014, 0.005],
-      [new Vector3(0.2, 1, 0), new Vector3(0.4, 0.9, 0), new Vector3(0.6, 0.8, 0)],
-      8,
-      8,
-    ))
-  } else {
-    // 'curly': Lush, seamless Animal Crossing billowing wavy-curl cloud + soft forehead C-curl waves (zero marbles, zero half-buried bumps!)
-    addPart(createHairShellGeometry({
-      frontReach: Math.PI * 0.405,
-      sideReach: Math.PI * 0.70,
-      backReach: Math.PI * 0.81,
-      earArch: 0.04,
-      thickness: 0.052,
-      crownLift: 0.056,
-      fluteFreq: 12,
-      fluteAmp: 0.0062,
-      curlWaves: true,
-      bangsProfile: aNorm => 0.046 * Math.cos(aNorm * 5.2) + 0.024 * Math.sin(aNorm * 8.5),
-      napeProfile: aNorm => Math.cos((aNorm - Math.PI) * 5) * 0.050,
-    }, 84, 36))
-
-    // Soft sculpted curved C-curl locks framing the forehead cleanly above the eyebrows
-    const frontCurls: [x0: number, y0: number, x1: number, y1: number, x2: number, y2: number, w: number][] = [
-      [-0.27, 0.22, -0.32, 0.135, -0.28, 0.072, 0.048],
-      [-0.16, 0.26, -0.20, 0.175, -0.12, 0.125, 0.054],
-      [-0.02, 0.275, -0.05, 0.188, 0.04, 0.128, 0.056],
-      [0.14, 0.26, 0.19, 0.175, 0.12, 0.125, 0.052],
-      [0.27, 0.22, 0.32, 0.135, 0.28, 0.072, 0.048],
-    ]
-    for (const [x0, y0, x1, y1, x2, y2, w] of frontCurls) {
-      addPart(foreheadBlade(
-        [[x0, y0, 0.014], [x1, y1, 0.020], [x2, y2, 0.015]],
-        [w * 0.82, w, 0.012],
-        [0.016, 0.018, 0.007],
-        10,
-      ))
-    }
-  }
-
-  return root
+  const sculpture = { hair: Model.mergeGeometries(hair)!, ties: Model.mergeGeometries(ties) }
+  sculptures.set(style, sculpture)
+  return sculpture
 }

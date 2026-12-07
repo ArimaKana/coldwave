@@ -1,10 +1,10 @@
 import * as Model from './model'
 
-export type CharacterSurface = 'nylon' | 'knit' | 'twill' | 'wool' | 'leather' | 'skin' | 'cheek' | 'hair' | 'eye' | 'metal' | 'rubber'
-type TexturedSurface = 'nylon' | 'knit' | 'twill' | 'wool' | 'leather' | 'hair'
+export type CharacterSurface = 'knit' | 'twill' | 'wool' | 'leather' | 'skin' | 'hair' | 'sculptedHair' | 'metal' | 'rubber'
+type TexturedSurface = 'knit' | 'twill' | 'wool' | 'leather' | 'hair'
 const fabrics = new Map<TexturedSurface, { map: Model.TextureSource; bumpMap: Model.TextureSource; roughnessMap: Model.TextureSource }>()
 
-/** Soft, tactile woven fabric & silky combed hair maps inspired by Animal Crossing: New Horizons. */
+/** Fine fabric grain and strand detail for the wool layers and facial hair. */
 function fabricTextures(fabric: TexturedSurface) {
   const cached = fabrics.get(fabric)
   if (cached) return cached
@@ -26,7 +26,7 @@ function fabricTextures(fabric: TexturedSurface) {
         const clump = Math.sin(uw * tau * 14) * 0.45 + Math.sin(uw * tau * 28 + 1.3) * 0.30
         const fine = Math.sin(uw * tau * 64 + v * tau * 1) * 0.25 + Math.cos(uw * tau * 96 - 0.8) * 0.14
         const strand = clump * 0.62 + fine * 0.38
-        // Soft Animal Crossing halo highlight band across upper-mid hair + cozy subtle root/tip richness
+        // The softer highlights keep the fine strand detail visible in warm indoor light.
         const halo = Math.exp(-Math.pow((v - 0.66) / 0.16, 2)) * 12
         const rootTipShade = -Math.pow((v - 0.52) * 1.45, 2) * 8
 
@@ -67,16 +67,13 @@ function fabricTextures(fabric: TexturedSurface) {
 }
 
 const finishes: Record<CharacterSurface, { roughness: number; sheen?: number; bumpScale?: number; metalness?: number; clearcoat?: number; clearcoatRoughness?: number }> = {
-  nylon: { roughness: .52, sheen: .32, bumpScale: .002 },
   knit: { roughness: .90, sheen: .78, bumpScale: .0048 },
   twill: { roughness: .80, sheen: .38, bumpScale: .0028 },
   wool: { roughness: .96, sheen: .86, bumpScale: .0038 },
   leather: { roughness: .42, bumpScale: .0018, clearcoat: .22, clearcoatRoughness: .35 },
   skin: { roughness: .68, sheen: .22, clearcoat: .02, clearcoatRoughness: .55 },
-  cheek: { roughness: .82, sheen: .16 },
-  // Soft satin combed ACNH hair: tactile strand grooves + velvety rim sheen, zero shiny plastic glare
   hair: { roughness: .60, sheen: .44, bumpScale: .0026, clearcoat: .05, clearcoatRoughness: .52 },
-  eye: { roughness: .10, clearcoat: .92, clearcoatRoughness: .10 },
+  sculptedHair: { roughness: .83, sheen: .18 },
   metal: { roughness: .28, metalness: .68 },
   rubber: { roughness: .90 },
 }
@@ -84,14 +81,14 @@ const finishes: Record<CharacterSurface, { roughness: number; sheen?: number; bu
 export function characterSurface(color: string, surface: CharacterSurface) {
   const spec = finishes[surface]
   const maps = spec.bumpScale ? fabricTextures(surface as TexturedSurface) : {}
-  const sheenTarget = surface === 'skin' || surface === 'cheek' ? '#ffdfd4' : surface === 'hair' ? '#fff4e6' : '#f2ecea'
+  const sheenTarget = surface === 'skin' ? '#ffdfd4' : surface === 'hair' ? '#fff4e6' : '#f2ecea'
   return new Model.Surface({
-    color, ...spec, ...maps, fog: false,
+    color, ...spec, ...maps, fog: false, doubleSided: surface === 'wool', vertexColors: surface === 'sculptedHair',
     sheenColor: new Model.Tint(color).lerp(new Model.Tint(sheenTarget), surface === 'skin' ? .45 : surface === 'hair' ? .42 : .38),
     sheenRoughness: surface === 'hair' ? .58 : .82,
     clearcoatRoughness: spec.clearcoatRoughness ?? .42,
     emissive: color,
-    emissiveIntensity: surface === 'skin' ? .032 : surface === 'cheek' ? .025 : surface === 'hair' ? .015 : 0,
+    emissiveIntensity: surface === 'skin' ? .032 : surface === 'hair' ? .015 : 0,
   })
 }
 

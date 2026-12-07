@@ -33,7 +33,7 @@ export interface Position { x: number; z: number; floor?: number }
 export type CharacterGender = 'male' | 'female'
 export type CharacterAge = 'child' | 'adult' | 'elder'
 export type Outfit = 'puffer' | 'knit' | 'workshirt' | 'duffle' | 'dress' | 'cape'
-export type Hairstyle = 'swept' | 'crop' | 'bob' | 'ponytail' | 'bun' | 'curly'
+export type Hairstyle = 'swept' | 'crop' | 'bob' | 'ponytail' | 'bun' | 'curly' | 'long' | 'twintails'
 export type CharacterAnimation = 'idle' | 'sleep' | 'talk' | 'walk' | 'operate'
 export interface CharacterAppearance { gender: CharacterGender; age: CharacterAge; outfit: Outfit; color: string; skin: string; hair: string; hairstyle?: Hairstyle; beard: boolean }
 export type FurnitureRotation = 0 | 1 | 2 | 3

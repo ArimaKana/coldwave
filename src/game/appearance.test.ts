@@ -26,7 +26,7 @@ describe('system-assigned resident appearances', () => {
     expect(people).toEqual(Array.from({ length: 100 }, (_, i) => generateAppearance(`resident-${i}`)))
     expect(new Set(people.map(p => p.outfit)).size).toBe(6)
     expect(new Set(people.map(p => p.skin)).size).toBeGreaterThan(3)
-    expect(new Set(people.map(p => p.hairstyle)).size).toBe(6)
+    expect(new Set(people.map(p => p.hairstyle)).size).toBe(HAIRSTYLES.length)
     expect(new Set(people.map(p => p.hair)).size).toBeGreaterThan(5)
     for (const gender of ['male', 'female']) expect(OUTFITS.filter(o => o.gender === gender)).toHaveLength(3)
     for (const p of people) {

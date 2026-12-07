@@ -42,9 +42,9 @@ export class CabinFinishes {
     this.walls.push({ root, room, side, shared })
   }
 
-  pickWall(picker: Picker) {
+  pickWall(picker: Picker, maxDistance = Infinity) {
     let nearest: CabinWall | undefined
-    let distance = Infinity
+    let distance = maxDistance
     for (const wall of this.walls) {
       if (!wall.root.visible) continue
       wall.bounds ??= new Model.Bounds().setFromObject(wall.root)

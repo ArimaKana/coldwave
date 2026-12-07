@@ -14,6 +14,7 @@ import { isPhoneDevice } from '../platform/toy'
 import { disposeGroup, disposeSharedMaterials } from './models'
 import { Aquarium } from './aquarium'
 import { createResidents } from './residents'
+import { pickResidentLine } from '../game/residentDialogue'
 import { createShelterPets } from './pets'
 import { PET_DEFS } from '../game/pets'
 
@@ -39,6 +40,9 @@ import { SURFACE_Y } from './community'
 
 const PET_FOCUS_DURATION = .36
 const PET_FOCUS_VIEW_SIZE = 3.2
+const RESIDENT_SPEECH_MS = 4000
+
+export interface ResidentSpeech { name: string; line: string; x: number; y: number }
 
 export function surfacePrecipitation(layer: SceneLayer, communityWinter: boolean, winter: boolean, weather: Weather): 'blizzard' | 'typhoon' | null {
   if (layer !== 'surface' || !communityWinter) return null
@@ -62,6 +66,7 @@ interface Callbacks {
   inspectPet?: (petId: string | null) => void
   furnitureAnchor?: (anchor: ScreenRect | null) => void
   petAnchor?: (anchor: ScreenRect | null) => void
+  residentSpeech?: (speech: ResidentSpeech | null) => void
   placementPhase?: (phase: PlacementPhase) => void
   expand: (room: Room) => void
   selectDecorationTarget?: (room: Room, side?: Direction) => void
@@ -116,6 +121,7 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
     let hoveredUid: string | null = null
     let selectedUid: string | null = null
     let hoveredPetId: string | null = null
+    let hoveredResidentId: string | null = null
     let selectedPetId: string | null = null
     let lastPetAnchor = ''
     const petBounds = new Model.Bounds()
@@ -156,7 +162,7 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
     applyQuality()
     renderer.engine.on('devicelost', () => callbacks.recovering?.(true))
     renderer.engine.on('devicerestored', () => { if (!disposed) callbacks.recovering?.(false) })
-    canvas.setAttribute('aria-label', '避难所三维场景。人物自动行动，点击家具可管理，点击小动物可拉近镜头并互动。拖动平移，右键拖动或双指旋转视角，滚轮或双指缩放。触屏建造时轻点地板试摆，拖动家具调整，点确认放置。鼠标点击地面放置。')
+    canvas.setAttribute('aria-label', '避难所三维场景。点击人物可查看对白，点击家具可管理，点击小动物可拉近镜头并互动。拖动平移，右键拖动或双指旋转视角，滚轮或双指缩放。触屏建造时轻点地板试摆，拖动家具调整，点确认放置。鼠标点击地面放置。')
     canvas.setAttribute('role', 'img')
     container.prepend(canvas)
     const controls = new PanControls(camera, canvas)
@@ -341,6 +347,43 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
     const residents = createResidents(state, callbacks.playerMove, true)
     scene.add(residents.root)
     await buildInSlices(residents.syncSteps(state), signal)
+    const previousLines = new Map<string, string>()
+    const speechPoint = new Model.Vector3()
+    let speaker: { id: string; name: string; line: string; until: number } | undefined
+    let lastSpeech: ResidentSpeech | null = null
+    function publishSpeech(speech: ResidentSpeech | null) {
+      lastSpeech = speech
+      callbacks.residentSpeech?.(speech)
+    }
+    function clearSpeech() {
+      speaker = undefined
+      if (lastSpeech) publishSpeech(null)
+    }
+    function updateResidentSpeech() {
+      if (!speaker) return
+      if (performance.now() >= speaker.until || !residents.headPosition(speaker.id, speechPoint)) {
+        clearSpeech()
+        return
+      }
+      speechPoint.y += .3
+      camera.project(speechPoint)
+      if (Math.abs(speechPoint.x) > 1 || Math.abs(speechPoint.y) > 1 || Math.abs(speechPoint.z) > 1) {
+        if (lastSpeech) publishSpeech(null)
+        return
+      }
+      const x = Math.round((speechPoint.x + 1) * container.clientWidth / 2)
+      const y = Math.round((1 - speechPoint.y) * container.clientHeight / 2)
+      if (lastSpeech?.x !== x || lastSpeech.y !== y || lastSpeech.line !== speaker.line || lastSpeech.name !== speaker.name) {
+        publishSpeech({ name: speaker.name, line: speaker.line, x, y })
+      }
+    }
+    function speak(id: string) {
+      const survivor = current.survivors.find(person => person.id === id)
+      const line = pickResidentLine(survivor?.profession ?? 'player', winter, previousLines.get(id))
+      previousLines.set(id, line)
+      speaker = { id, name: survivor?.name ?? '你', line, until: performance.now() + RESIDENT_SPEECH_MS }
+      updateResidentSpeech()
+    }
     const pets = createShelterPets(state, activeFloor)
     scene.add(pets.root)
 
@@ -482,6 +525,7 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
     rain.count = qualitySettings.weatherParticles
 
     function applyLayer() {
+      clearSpeech()
       const basement = sceneLayer === 'basement'
       environment.setLayer(sceneLayer)
       house.visible = basement
@@ -502,7 +546,7 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
         callbacks.petAnchor?.(null)
       } else refreshGhost()
       canvas.setAttribute('aria-label', basement
-        ? '地下室三维场景。人物自动行动，点击家具可管理，点击小动物可拉近镜头并互动。拖动平移，右键拖动或双指旋转视角，滚轮或双指缩放。'
+        ? '地下室三维场景。点击人物可查看对白，点击家具可管理，点击小动物可拉近镜头并互动。拖动平移，右键拖动或双指旋转视角，滚轮或双指缩放。'
         : '地面社区。点击标记与地点互动，拖动平移，右键拖动或双指旋转视角，滚轮或双指缩放。')
       updateFixtureLights()
       updateAtmosphere()
@@ -659,9 +703,9 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
       hoverTile = tile
       const expansion = !selection && expansionHit()
       const surfaceRegion = surfaceRegionHit()
-      refreshFurnitureHover(event, !!expansion)
+      refreshSceneHover(event, !!expansion)
       const hoveredPet = hoveredPetId ? current.pets.find(item => item.id === hoveredPetId) : undefined
-      canvas.style.cursor = gesture.active ? 'grabbing' : selection ? 'crosshair' : hoveredPetId || hoveredUid || expansion || surfaceRegion ? 'pointer' : 'grab'
+      canvas.style.cursor = gesture.active ? 'grabbing' : selection ? 'crosshair' : hoveredPetId || hoveredUid || hoveredResidentId || expansion || surfaceRegion ? 'pointer' : 'grab'
       const cost = expansionCost(current)
       canvas.title = surfaceRegion
         ? `${surfaceRegion.location.name} · ${surfaceRegion.label}`
@@ -669,7 +713,7 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
           ? `挖掘地下${activeFloor}层 64㎡ · ${cost.credits} 回响 · ${cost.materials} 建材 · ${cost.actions} 行动`
           : hoveredPet
             ? `${hoveredPet.name}（${PET_DEFS[hoveredPet.species].speciesName}）· 点击拉近并互动`
-            : ''
+            : hoveredResidentId ? '点击查看对白' : ''
       refreshGhost()
     }
     function pointerDown(event: PointerEvent) {
@@ -683,7 +727,7 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
         placement.start(event.pointerId, event.clientX, event.clientY, floor, !!roomTile(floor), hit)
         if (hoverTile) { hoverTile = null; refreshGhost() }
       } else gesture.start(event.pointerId, event.clientX, event.clientY)
-      clearFurnitureHover()
+      clearSceneHover()
       canvas.title = ''
       canvas.style.cursor = 'grabbing'
     }
@@ -703,9 +747,9 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
         else canvas.style.cursor = 'grab'
         return
       }
-      refreshFurnitureHover(event, !!expansionHit())
+      refreshSceneHover(event, !!expansionHit())
       canvas.title = ''
-      canvas.style.cursor = gesture.active ? 'grabbing' : selection ? 'crosshair' : hoveredPetId || hoveredUid || surfaceRegionHit() ? 'pointer' : 'grab'
+      canvas.style.cursor = gesture.active ? 'grabbing' : selection ? 'crosshair' : hoveredPetId || hoveredUid || hoveredResidentId || surfaceRegionHit() ? 'pointer' : 'grab'
     }
     function click(event: MouseEvent) {
       // Opening UI on pointerup lets the same touch's synthetic click close it
@@ -730,7 +774,8 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
         if (room) { callbacks.expand(room); return }
       }
       if (selection) { if (p && !placement.tile) callbacks.place(p); return }
-      const petId = pets.pickPet(raycaster.ray)
+      const { petId, residentId, uid } = inspectableHit()
+      if (!residentId) clearSpeech()
       if (petId) {
         focusPet(petId)
         callbacks.inspect(null)
@@ -738,8 +783,8 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
         return
       }
       callbacks.inspectPet?.(null)
-      const target = furnitureHit()
-      callbacks.inspect(target?.userData.uid ?? null)
+      callbacks.inspect(uid)
+      if (residentId) speak(residentId)
     }
     function expansionHit(): Room | undefined {
       if (sceneLayer === 'surface') return undefined
@@ -749,19 +794,32 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
       for (const hit of raycaster.intersectObjects(furniture.pickCandidates(raycaster.ray))) {
         let target: Model.Node | null = hit.object
         while (target?.visible && target.parent !== furniture) target = target.parent
-        if (target?.visible && target.parent === furniture && target.userData.uid) return target
+        if (target?.visible && target.parent === furniture && target.userData.uid) return { uid: target.userData.uid as string, distance: hit.distance }
       }
       return null
     }
-    function refreshFurnitureHover(event: PointerEvent, expansion: boolean) {
+    function inspectableHit() {
+      const petId = pets.pickPet(raycaster.ray)
+      if (petId) return { petId, residentId: null, uid: null }
+      const fixture = furnitureHit()
+      const resident = residents.pick(raycaster)
+      if (resident && resident.distance < (fixture?.distance ?? Infinity) && !cabinFinishes.pickWall(raycaster, resident.distance)) {
+        return { petId: null, residentId: resident.id, uid: null }
+      }
+      return { petId: null, residentId: null, uid: fixture?.uid ?? null }
+    }
+    function refreshSceneHover(event: PointerEvent, expansion: boolean) {
       const canHover = sceneLayer === 'basement' && !selection && !gesture.active && !expansion && event.pointerType !== 'touch' && current.started && !current.event && !current.gameOver
-      hoveredPetId = canHover ? pets.pickPet(raycaster.ray) : null
-      hoveredUid = canHover && !hoveredPetId ? furnitureHit()?.userData.uid ?? null : null
+      if (!canHover) { clearSceneHover(); return }
+      const { petId, residentId, uid } = inspectableHit()
+      hoveredPetId = petId
+      hoveredResidentId = residentId
+      hoveredUid = uid
       refreshFurnitureHighlights()
     }
-    function clearFurnitureHover() { hoveredPetId = null; hoveredUid = null; refreshFurnitureHighlights() }
+    function clearSceneHover() { hoveredPetId = null; hoveredResidentId = null; hoveredUid = null; refreshFurnitureHighlights() }
     function pointerLeave() {
-      hoverTile = null; clearFurnitureHover(); canvas.title = ''
+      hoverTile = null; clearSceneHover(); canvas.title = ''
       if (!placement.tile) refreshGhost()
     }
     function pointerCancel(event: PointerEvent) {
@@ -776,7 +834,8 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
       gesture.reset()
       placement.interrupt()
       hoverTile = null
-      clearFurnitureHover()
+      clearSceneHover()
+      clearSpeech()
       refreshGhost()
     }
     // PanControls tracks contacts normally for pinching and cleanup. Intercept only
@@ -789,9 +848,9 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
     canvas.addEventListener('pointercancel', pointerCancel)
     canvas.addEventListener('lostpointercapture', lostCapture)
     window.addEventListener('blur', interruptInput)
-    controls.addEventListener('change', clearFurnitureHover)
+    controls.addEventListener('change', clearSceneHover)
     cleanup.push(() => {
-      controls.removeEventListener('change', clearFurnitureHover)
+      controls.removeEventListener('change', clearSceneHover)
       canvas.removeEventListener('pointermove', pointerMove, true)
       canvas.removeEventListener('pointerdown', pointerDown)
       canvas.removeEventListener('pointerup', pointerUp)
@@ -870,6 +929,7 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
       hoverHighlight.update()
       selectionHighlight.update()
       residents.update(dt)
+      updateResidentSpeech()
       pets.update(dt)
       updatePetAnchor()
       environment.update(dt, time)
@@ -957,6 +1017,7 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
           hoverTile = null
         }
         selection = kind ? { kind, rotation, movingUid } : null
+        if (selection) clearSpeech()
         hoveredUid = null
         refreshFurnitureHighlights()
         refreshGhost()
@@ -1035,7 +1096,7 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
         applyLayer()
         if (sceneLayer === 'basement') focusRoom(withFloor({ x: 0, z: 0 }, activeFloor))
       },
-      setSuspended(value: boolean) { suspended = value },
+      setSuspended(value: boolean) { suspended = value; if (value) clearSpeech() },
       setCommunityWinter(value: boolean) {
         if (communityWinter === value) return
         communityWinter = value

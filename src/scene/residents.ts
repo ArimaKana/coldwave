@@ -10,6 +10,7 @@ import type { Building, CharacterAnimation, GameState, Position } from '../game/
 import { createCharacter, updateCharacter } from './characters'
 import { disposeGroup } from './models'
 import { finishBuild } from './loading'
+import type { Picker } from './view'
 
 interface Task { mode: 'sleep' | 'operate' | 'talk'; building?: string; slot?: number; partner?: string }
 interface Resident { id: string; model: Model.Group; appearance: string; tile: Position; path: Position[]; mode: CharacterAnimation; remaining: number; sequence: number; task?: Task; time: number }
@@ -18,6 +19,7 @@ export const residentWorld = (p: Position) => new Model.Vector3(p.x - 3.5, .49, 
 export function createResidents(initial: GameState, onPlayerMove: (p: Position) => void, deferBuild = false) {
   const root = new Model.Group(); root.name = 'residents'
   const actors = new Map<string, Resident>()
+  const pickBounds = new Model.Bounds()
   let state = initial, power = powerStatus(initial), layout = '', day = initial.day
   let navigation: ReturnType<typeof createNavigation>
   const busyTiles = (actor: Resident) => [...actors.values()].filter(a => a !== actor).map(a => a.path.at(-1) ?? a.tile)
@@ -185,9 +187,27 @@ export function createResidents(initial: GameState, onPlayerMove: (p: Position) 
       updateCharacter(actor.model, dt, actor.mode, actor.time)
     }
   }
+  function pick(picker: Picker) {
+    if (!root.visible) return null
+    const candidates = root.children.filter(model => {
+      const { x, y, z } = model.position
+      // Include the full height when standing and the full length when lying down.
+      pickBounds.min.set(x - 1.85, y - .35, z - 1.85)
+      pickBounds.max.set(x + 1.85, y + 1.85, z + 1.85)
+      return picker.ray.intersectBox(pickBounds) >= 0
+    })
+    const hit = picker.intersectObjects(candidates)[0]
+    if (!hit) return null
+    let model: Model.Node = hit.object
+    while (model.parent && model.parent !== root) model = model.parent
+    return { id: model.userData.residentId as string, distance: hit.distance }
+  }
+  function headPosition(id: string, out: Model.Vector3) {
+    if (root.visible) return actors.get(id)?.model.getObjectByName('head')?.getWorldPosition(out)
+  }
   if (!deferBuild) sync(initial)
   return {
-    root, sync, syncSteps, updateState, update,
+    root, sync, syncSteps, updateState, update, pick, headPosition,
     get player() { return actors.get('player')!.model },
   }
 }

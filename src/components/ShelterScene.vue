@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue'
 import type { BuildingKind, Direction, FurnitureRotation, GameState, PetInteraction, Position, Room } from '../game/types'
 import type { RoomDecorationSelection } from '../game/roomFinishes'
 import type { GraphicsQuality } from '../game/settings'
-import type { Shelter } from '../scene/shelter'
+import type { ResidentSpeech, Shelter } from '../scene/shelter'
 import type { SceneLayer } from '../scene/landscape'
 import type { DragMode } from '../scene/view'
 import type { PlacementPhase } from '../scene/touchPlacement'
@@ -32,6 +32,7 @@ const host = ref<HTMLElement>()
 const loading = ref(true)
 const loadingMessage = ref('正在载入小世界…')
 const error = ref('')
+const residentSpeech = ref<ResidentSpeech | null>(null)
 let scene: Shelter | undefined
 let pendingFocus: Room | undefined
 const recovering = ref(false)
@@ -44,6 +45,7 @@ async function loadScene() {
   const controller = new AbortController()
   loadingController = controller
   error.value = ''
+  residentSpeech.value = null
   recovering.value = false
   loading.value = true
   loadingMessage.value = '正在载入小世界…'
@@ -59,6 +61,7 @@ async function loadScene() {
       inspectPet: petId => emit('inspectPet', petId),
       furnitureAnchor: anchor => emit('furnitureAnchor', anchor),
       petAnchor: anchor => emit('petAnchor', anchor),
+      residentSpeech: speech => { residentSpeech.value = speech },
       placementPhase: phase => emit('placementPhase', phase),
       expand: direction => emit('expand', direction),
       selectDecorationTarget: (room, side) => emit('selectDecorationTarget', room, side),
@@ -115,6 +118,12 @@ defineExpose({
 
 <template>
   <div ref="host" class="scene-canvas">
+    <div role="status">
+      <p v-if="residentSpeech && !loading && !recovering && !error" class="resident-speech"
+        :data-below="residentSpeech.y < 144 || undefined" :style="{ '--speech-x': `${residentSpeech.x}px`, '--speech-y': `${residentSpeech.y}px` }">
+        <strong>{{ residentSpeech.name }}</strong>{{ residentSpeech.line }}
+      </p>
+    </div>
     <div v-if="recovering" class="scene-state" role="status"><GameIcon name="snow" :size="32" /><span>图形上下文已中断，正在恢复画面…</span><button type="button" @click="loadScene">重新加载画面</button></div>
     <div v-else-if="loading" class="scene-state" role="status"><GameIcon name="snow" :size="32" /><span>{{ loadingMessage }}</span><small>构建你的末日小世界</small></div>
     <div v-else-if="error" class="scene-state scene-error" role="alert"><GameIcon name="warning" :size="28" /><strong>三维场景暂不可用</strong><p>{{ error }}</p><button type="button" @click="loadScene">重试加载</button><small>你仍可使用商店、墙体加固和每日行动。</small></div>

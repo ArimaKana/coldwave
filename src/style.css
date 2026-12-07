@@ -38,6 +38,39 @@ button, strong { font-variant-numeric: tabular-nums; }
 .world-view { position: absolute; inset: 0; overflow: hidden; }
 .scene-canvas { position: relative; touch-action: none; }
 .scene-canvas canvas { display: block; touch-action: none; cursor: grab; }
+.resident-speech {
+  position: absolute;
+  z-index: 1;
+  left: clamp(min(112px, 50%), var(--speech-x), max(calc(100% - 112px), 50%));
+  top: var(--speech-y);
+  transform: translate(-50%, calc(-100% - 8px));
+  width: max-content;
+  max-width: min(208px, calc(100% - 16px));
+  padding: 6px 10px;
+  border: 1px solid #87bbdf66;
+  border-radius: 11px;
+  background: var(--panel);
+  box-shadow: 0 4px 14px #06142155;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+  pointer-events: none;
+}
+.resident-speech strong { display: block; color: var(--accent); font-size: 11px; }
+.resident-speech::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 8px;
+  height: 8px;
+  border-right: 1px solid #87bbdf66;
+  border-bottom: 1px solid #87bbdf66;
+  background: var(--panel);
+  transform: translateX(-50%) rotate(45deg);
+}
+.resident-speech[data-below] { top: max(110px, var(--speech-y)); transform: translate(-50%, 8px); }
+.resident-speech[data-below]::after { top: -5px; bottom: auto; transform: translateX(-50%) rotate(225deg); }
 .scene-vignette { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, #061321a3, transparent 24%, transparent 69%, #061321b5), radial-gradient(ellipse at center, transparent 45%, #07162950); }
 .map-overview + .scene-vignette { visibility: hidden; }
 .app-shell:not(.winter) .scene-vignette { background: linear-gradient(180deg, #152e351f, transparent 24%, transparent 78%, #17352d36); }

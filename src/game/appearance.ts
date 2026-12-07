@@ -1,10 +1,10 @@
 import type { CharacterAge, CharacterAppearance, CharacterGender, GameState, Hairstyle, Outfit } from './types'
 
 export const OUTFITS: { id: Outfit; name: string; gender: CharacterGender; description: string }[] = [
-  { id: 'puffer', name: '厚呢长袍', gender: 'male', description: '翻出撞色里布的厚呢长袍与长条纹围巾' },
+  { id: 'puffer', name: '厚呢短外套', gender: 'male', description: '齐胯的厚呢外套、撞色里布与长条纹围巾' },
   { id: 'knit', name: '针织背心套装', gender: 'male', description: '浅色衬衣、撞色 V 领与短条纹围巾' },
-  { id: 'workshirt', name: '翻领短呢袍', gender: 'male', description: '短毛呢罩袍、翻领滚边与胸前金属扣' },
-  { id: 'duffle', name: '长摆毛呢袍', gender: 'female', description: '有垂坠褶皱的加长毛呢袍与长条纹围巾' },
+  { id: 'workshirt', name: '翻领呢夹克', gender: 'male', description: '短毛呢夹克、翻领滚边与胸前金属扣' },
+  { id: 'duffle', name: '宽领毛呢外套', gender: 'female', description: '下摆及大腿上段，搭配宽翻领和长条纹围巾' },
   { id: 'dress', name: '褶裙套装', gender: 'female', description: '浅色衬衣、针织背心与细褶裙摆' },
   { id: 'cape', name: '毛呢短斗篷', gender: 'female', description: '撞色滚边的短斗篷与条纹围巾' },
 ]

@@ -167,7 +167,7 @@ export function createCharacter(a: CharacterAppearance) {
   const head = joint(spine, 'head', 0, .69, 0)
   const rig: CharacterRig = {
     motion, spine, head, arms: [], elbows: [], hands: [], legs: [], knees: [], eyes: [], time: 0,
-    stride: a.outfit === 'duffle' || a.outfit === 'dress' || a.outfit === 'puffer' ? .58 : 1,
+    stride: a.outfit === 'dress' ? .58 : 1,
   }
 
   const pants = a.outfit === 'dress' ? '#504855' : '#625d60'

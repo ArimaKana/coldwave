@@ -5,17 +5,17 @@ import type { CharacterSurface } from './characterSurfaces'
 import * as Model from './model'
 
 const SHIRT = '#f1e7dc'
-const ROBE = '#35343f'
+const OUTER_CLOTH = '#35343f'
 const BRASS = '#c6a269'
 
 const wardrobe = {
-  puffer: { robe: .09, scarf: .49, spread: .32, overlap: .46, sleeves: 'robe' },
-  knit: { robe: 0, scarf: .22, spread: 0, overlap: 0, sleeves: 'shirt' },
-  workshirt: { robe: .37, scarf: 0, spread: .26, overlap: .35, sleeves: 'robe' },
-  duffle: { robe: .01, scarf: .53, spread: .35, overlap: .50, sleeves: 'robe' },
-  dress: { robe: 0, scarf: 0, spread: .30, overlap: 0, sleeves: 'shirt' },
-  cape: { robe: .51, scarf: .33, spread: .35, overlap: .60, sleeves: 'knit' },
-} as const satisfies Record<Outfit, { robe: number; scarf: number; spread: number; overlap: number; sleeves: 'robe' | 'shirt' | 'knit' }>
+  puffer: { hem: .42, scarf: .49, spread: .235, overlap: .46, sleeves: 'wool' },
+  knit: { hem: 0, scarf: .22, spread: 0, overlap: 0, sleeves: 'shirt' },
+  workshirt: { hem: .37, scarf: 0, spread: .26, overlap: .35, sleeves: 'wool' },
+  duffle: { hem: .34, scarf: .53, spread: .265, overlap: .50, sleeves: 'wool' },
+  dress: { hem: 0, scarf: 0, spread: .30, overlap: 0, sleeves: 'shirt' },
+  cape: { hem: .51, scarf: .33, spread: .35, overlap: .60, sleeves: 'knit' },
+} as const satisfies Record<Outfit, { hem: number; scarf: number; spread: number; overlap: number; sleeves: 'wool' | 'shirt' | 'knit' }>
 
 type Sew = (geometry: Model.Geometry, color: string, surface: CharacterSurface) => Model.Mesh
 
@@ -35,7 +35,7 @@ export const shoeUpper = shoeProfile([[0, .018], [.115, .018], [.131, .033], [.1
 
 export function sleeveFabric(outfit: Outfit, color: string): { color: string; surface: CharacterSurface } {
   const sleeves = wardrobe[outfit].sleeves
-  if (sleeves === 'robe') return { color: tint(ROBE, color, .26), surface: 'wool' }
+  if (sleeves === 'wool') return { color: tint(OUTER_CLOTH, color, .26), surface: 'wool' }
   if (sleeves === 'knit') return { color, surface: 'knit' }
   return { color: SHIRT, surface: 'twill' }
 }
@@ -69,20 +69,20 @@ function wrap(sew: Sew, color: string, trim: string, length: number) {
   }
 }
 
-function robe(sew: Sew, outfit: Outfit, color: string, lining: string) {
+function coat(sew: Sew, outfit: Outfit, color: string, lining: string) {
   const cut = wardrobe[outfit]
   const point = (u: number, v: number, inset = 0): [number, number, number] => {
-    const skirt = 1 - smooth(.02, .87, v)
-    const gap = cut.overlap + skirt * .12
+    const flare = 1 - smooth(.02, .87, v)
+    const gap = cut.overlap + flare * .12
     const angle = gap + u * (TAU - 2 * gap) + .077 * (1 - v)
     const shoulder = .224 - .104 * smooth(.69, 1, v)
-    const radius = Model.lerp(shoulder, cut.spread, skirt) + (.008 * Math.cos(6 * angle) + .006 * Math.cos(9 * angle + .8)) * skirt + inset
-    const hem = (.022 * Math.sin(angle) + .010 * Math.sin(2 * angle - .7)) * skirt ** 3
-    const y = Model.lerp(cut.robe - .65, .356, v) + hem
-    return [.019 * skirt + radius * Math.sin(angle), y, radius * (.77 - .10 * skirt) * Math.cos(angle)]
+    const radius = Model.lerp(shoulder, cut.spread, flare) + (.008 * Math.cos(6 * angle) + .006 * Math.cos(9 * angle + .8)) * flare + inset
+    const hem = (.022 * Math.sin(angle) + .010 * Math.sin(2 * angle - .7)) * flare ** 3
+    const y = Model.lerp(cut.hem - .65, .356, v) + hem
+    return [.019 * flare + radius * Math.sin(angle), y, radius * (.77 - .10 * flare) * Math.cos(angle)]
   }
   sew(gridGeometry(40, 12, (u, v) => point(u, v)), color, 'wool')
-  sew(gridGeometry(40, 12, (u, v) => point(1 - u, v, -.008)), tint(lining, ROBE, .25), 'wool')
+  sew(gridGeometry(40, 12, (u, v) => point(1 - u, v, -.008)), tint(lining, OUTER_CLOTH, .25), 'wool')
   for (const edge of [0, 1]) {
     sew(gridGeometry(3, 12, (u, v) => {
       const facing = u * (.035 + .017 * (1 - v))
@@ -93,8 +93,8 @@ function robe(sew: Sew, outfit: Outfit, color: string, lining: string) {
 }
 
 export function buildOutfit(outfit: Outfit, color: string, sew: Sew) {
-  const { robe: hem, scarf, spread } = wardrobe[outfit]
-  const robeColor = tint(ROBE, color, .26)
+  const { hem, scarf, spread } = wardrobe[outfit]
+  const outerColor = tint(OUTER_CLOTH, color, .26)
   const trim = tint('#ede2c8', color, .26)
 
   sew(createSculptedTorsoGeometry({
@@ -114,20 +114,20 @@ export function buildOutfit(outfit: Outfit, color: string, sew: Sew) {
     }), SHIRT, 'wool')
   }
 
-  if (hem) robe(sew, outfit, robeColor, tint(color, trim, .17))
+  if (hem) coat(sew, outfit, outerColor, tint(color, trim, .17))
   if (scarf) wrap(sew, color, trim, scarf)
 
   if (outfit === 'dress') {
     sew(gridGeometry(64, 10, (u, v) => {
       const angle = TAU * u, radius = Model.lerp(spread, .188, v) + Math.cos(angle * 16) * (.013 - .009 * v)
       return [radius * Math.sin(angle), Model.lerp(-.366, -.073, v), radius * .76 * Math.cos(angle)]
-    }), robeColor, 'wool')
+    }), outerColor, 'wool')
     sew(gridGeometry(40, 4, (u, v) => {
       const angle = TAU * u, radius = .198 + .010 * Math.sin(Math.PI * v)
       return [radius * Math.sin(angle), -.103 + .058 * v, radius * .77 * Math.cos(angle)]
-    }), robeColor, 'wool')
+    }), outerColor, 'wool')
     sew(createTaperedTubeGeometry([new Model.Vector3(-.076, .245, .136), new Model.Vector3(0, .243, .164),
-      new Model.Vector3(.076, .245, .136)], [[.023, .011], [.012, .009], [.023, .011]], 12, 8), robeColor, 'wool')
+      new Model.Vector3(.076, .245, .136)], [[.023, .011], [.012, .009], [.023, .011]], 12, 8), outerColor, 'wool')
   }
 
   if (outfit === 'dress' || outfit === 'workshirt' || outfit === 'cape') {

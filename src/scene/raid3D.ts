@@ -22,7 +22,7 @@ import { GUNFIRE, sampleGunRecoil } from './raidGunfire'
 import { createRaidAudio } from '../game/raidAudio'
 import { isFirearm } from '../game/firearms'
 import { meleeWeapon, weaponName, type RaidWeapon } from '../game/extraction'
-import { canReviveCompanion, EXTRACT_DURATION, EXTRACTION_POINT, nearbySearchTarget, RAID_SHOT_HEIGHT, RAID_WORLD_SIZE, raiderWeapon, REVIVE_DURATION, type RaidEnemy, type RaidEvent, type RaidLootItem, type RaidState } from '../game/raid'
+import { canReviveCompanion, DODGE_DURATION, EXTRACT_DURATION, EXTRACTION_POINT, nearbySearchTarget, RAID_SHOT_HEIGHT, RAID_WORLD_SIZE, raiderWeapon, REVIVE_DURATION, type RaidEnemy, type RaidEvent, type RaidLootItem, type RaidState } from '../game/raid'
 import { isPointExplored, isPointVisible } from '../game/raidFog'
 import type { CharacterAppearance } from '../game/types'
 import type { GraphicsQuality } from '../game/settings'
@@ -622,6 +622,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
   const floaters: Floater[] = []
   let disposed = false
   let shake = 0
+  let counterFocus = 0
   let hitstop = 0
   let lastEventTick = -1
   let elapsed = 0
@@ -763,6 +764,16 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
         vfx.spawnDodge(ev.x, ev.z, ev.angle)
         audio.dodge()
         options.feedback({ kind: 'dodge' })
+      } else if (ev.type === 'perfectDodge') {
+        vfx.spawnCounter(ev.x, ev.z, false)
+        counterFocus = .42
+        audio.perfectDodge()
+      } else if (ev.type === 'counter') {
+        vfx.spawnCounter(ev.x, ev.z, true)
+        hitstop = Math.max(hitstop, .052)
+        shake = Math.max(shake, .31)
+        audio.counter()
+        floater('反击', new Model.Vector3(ev.x, 2.14, ev.z), 'counter')
       } else if (ev.type === 'explosion') {
         vfx.spawnExplosion(ev.x, ev.z, ev.radius)
         shake = Math.max(shake, .55)
@@ -852,6 +863,9 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
     if (state.status === 'extracted' && !reducedMotion.matches) {
       departure = Math.min(1, departure + dt / .8)
       camera.zoom = 1 - .22 * departure * (2 - departure)
+    } else if (counterFocus > 0) {
+      counterFocus = Math.max(0, counterFocus - dt)
+      camera.zoom = reducedMotion.matches ? 1 : 1 + Math.sin(counterFocus / .42 * Math.PI) * .045
     }
     const targetLookX = pointerActive ? (pointerNdcX - pointerNdcY) * 1.15 : Math.cos(state.player.angle) * .8
     const targetLookZ = pointerActive ? (-pointerNdcX - pointerNdcY) * 1.15 : Math.sin(state.player.angle) * .8
@@ -895,7 +909,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
     const pMoved = Math.hypot(state.player.x - player.previous.x, state.player.z - player.previous.z)
     player.root.position.set(state.player.x, 0, state.player.z)
     player.marker.position.set(state.player.x, 0, state.player.z)
-    const dodgeProg = state.dodgeTimer > 0 ? 1 - state.dodgeTimer / .32 : 0
+    const dodgeProg = state.dodgeTimer > 0 ? 1 - state.dodgeTimer / DODGE_DURATION : 0
     const reviving = state.reviveProgress > 0 && !!state.companion && state.companion.hp === 0
     updateCombatHumanoid(player.root, player.anim, {
       dt: visualDt,

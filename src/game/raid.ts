@@ -118,6 +118,7 @@ export type RaidEvent =
   | { type: 'melee'; weapon: MeleeWeapon; actorId: number; x: number; z: number; angle: number; hitCount: number; crit: boolean }
   | { type: 'hit'; x: number; z: number; damage: number; crit: boolean; target: 'enemy' | 'player' | 'companion' | 'wheelbot'; source: RaidHitSource; enemyId?: number; enemyKind?: RaidEnemy['kind']; killed?: boolean; dirX: number; dirZ: number }
   | { type: 'dodge'; x: number; z: number; angle: number }
+  | { type: 'perfectDodge' | 'counter'; x: number; z: number }
   | { type: 'explosion'; x: number; z: number; radius: number }
   | { type: 'loot'; x: number; z: number; containerId: number; rare: boolean; kind: RaidContainerKind | 'corpse'; items: RaidLootItem[] }
   | { type: 'heal'; x: number; z: number; amount: number; target?: 'companion' }
@@ -204,6 +205,8 @@ export interface RaidState {
   dodgeCooldown: number
   dodgeAngle: number
   dodgeInvuln: number
+  dodgeOrigin: RaidPoint | null
+  counterTimer: number
   sprinting: boolean
   spread: number
   combo: number
@@ -226,11 +229,14 @@ export interface RaidState {
 const PLAYER_RADIUS = .34
 const PLAYER_WALK_SPEED = 4.15
 const PLAYER_SPRINT_SPEED = 5.65
-const DODGE_DURATION = .32
+export const DODGE_DURATION = .32
 const DODGE_INVULN = .25
 const DODGE_SPEED = 9.4
-const DODGE_COST = 30
-const DODGE_COOLDOWN = .48
+export const DODGE_COST = 30
+export const DODGE_COOLDOWN = .8
+const PERFECT_WINDOW = .16
+export const COUNTER_DURATION = 1.8
+export const COUNTER_MULTIPLIER = 1.6
 export const SEARCH_DURATION = 1.05
 export const CORPSE_SEARCH_DURATION = .85
 export const EXTRACT_DURATION = 1.2
@@ -658,7 +664,7 @@ export function createRaid(session: ManualExpeditionSession, companion?: Survivo
     kills: 0, searched: 0, corpsesLooted: 0,
     searchId: null, searchProgress: 0, searchDuration: SEARCH_DURATION, extractionProgress: 0, reviveProgress: 0,
     stamina: 100, staminaExhausted: false,
-    dodgeTimer: 0, dodgeCooldown: 0, dodgeAngle: 0, dodgeInvuln: 0,
+    dodgeTimer: 0, dodgeCooldown: 0, dodgeAngle: 0, dodgeInvuln: 0, dodgeOrigin: null, counterTimer: 0,
     sprinting: false, spread: 0, combo: 0, comboTimer: 0,
     lungeTimer: 0, lungeAngle: 0,
     noiseX: 0, noiseZ: 0, noiseRadius: 0, noiseTimer: 0,
@@ -1217,6 +1223,12 @@ function lootCorpse(state: RaidState, enemy: RaidEnemy) {
 
 function hurtEnemy(state: RaidState, enemy: RaidEnemy, damage: number, dirX = 0, dirZ = 0, knockback = 0, crit = false, source: RaidHitSource = 'player') {
   if (enemy.hp <= 0) return false
+  if (source === 'player' && state.counterTimer > 0) {
+    state.counterTimer = 0
+    damage = Math.round(damage * COUNTER_MULTIPLIER)
+    crit = true
+    state.events.push({ type: 'counter', x: enemy.x, z: enemy.z })
+  }
   enemy.hp = Math.max(0, enemy.hp - damage)
   enemy.hitFlash = 1
   spotEnemy(state, enemy)
@@ -1246,10 +1258,24 @@ function raidTeam(state: RaidState) {
   return members
 }
 
+// A roll only earns one counter. A miss, an ally's hit and a barrel never trigger it.
+function perfectDodge(state: RaidState) {
+  if (!state.dodgeOrigin || state.dodgeInvuln <= 0 || state.player.hurtCooldown > 0) return
+  state.dodgeOrigin = null
+  state.counterTimer = COUNTER_DURATION
+  state.stamina = Math.min(100, state.stamina + DODGE_COST / 2)
+  state.spread = 0
+  state.events.push({ type: 'perfectDodge', x: state.player.x, z: state.player.z })
+}
+
 function hurtRaidMember(state: RaidState, member: RaidTeamMember, damage: number, dirX: number, dirZ: number, sourceLabel: string, knockback: number, source: RaidHitSource = 'enemy') {
   const player = member === state.player
   const wheelbot = member === state.wheelbot
-  if (member.hp <= 0 || member.hurtCooldown > 0 || (player && state.dodgeInvuln > 0)) return false
+  if (member.hp <= 0 || member.hurtCooldown > 0) return false
+  if (player && state.dodgeInvuln > 0) {
+    if (source === 'enemy') perfectDodge(state)
+    return false
+  }
   if (player && state.session.loadout.bodyArmor) damage -= armorReduction(damage)
   member.hp = Math.max(0, member.hp - damage)
   member.hurtCooldown = .3
@@ -1462,6 +1488,13 @@ function updateProjectiles(state: RaidState, dt: number) {
         hitDistance = t
       }
     }
+    // Check the swept shot only up to its first real impact. A round passing
+    // through a dodging player still travels towards the rest of the squad.
+    const origin = state.dodgeOrigin
+    if (origin && (
+      rayCircle(p.x, p.z, dx, dz, origin.x, origin.z, PLAYER_RADIUS + .11, hitDistance) >= 0 ||
+      rayCircle(p.x, p.z, dx, dz, state.player.x, state.player.z, PLAYER_RADIUS + .11, hitDistance) >= 0
+    )) perfectDodge(state)
     if (target) {
       const entry = memberHits.get(target) ?? { damage: 0, dx: 0, dz: 0, count: 0 }
       entry.damage += p.damage
@@ -1589,9 +1622,11 @@ function updateEnemies(state: RaidState, dt: number, footstepRadius: number) {
             enemy.stateTimer = .22
             const slamRadius = enemy.elite ? 3.25 : 3.0
             state.events.push({ type: 'slam', enemyId: enemy.id, x: enemy.x, z: enemy.z, radius: slamRadius })
+            if (state.dodgeOrigin && distance(enemy, state.dodgeOrigin) <= slamRadius &&
+              hasLineOfSight(state, enemy.x, enemy.z, state.dodgeOrigin.x, state.dodgeOrigin.z)) perfectDodge(state)
             for (const member of team) {
               const gap = distance(enemy, member)
-              if (gap > slamRadius) continue
+              if (gap > slamRadius || !hasLineOfSight(state, enemy.x, enemy.z, member.x, member.z)) continue
               const d = Math.max(.01, gap)
               hurtRaidMember(state, member, enemy.damage, (member.x - enemy.x) / d, (member.z - enemy.z) / d, enemy.elite ? '精英暴熊震击' : '巨熊重击', 7.4)
             }
@@ -1615,7 +1650,9 @@ function updateEnemies(state: RaidState, dt: number, footstepRadius: number) {
           const a = enemy.telegraphAngle ?? enemy.angle
           const dashSpd = enemy.elite ? 11.4 : 10.2
           moveActor(state, enemy, Math.cos(a) * dashSpd * dt, Math.sin(a) * dashSpd * dt, radius)
-          const victim = team.find(member => member.hp > 0 && distance(enemy, member) <= 1.12)
+          const inBiteRange = (point: RaidPoint) => distance(enemy, point) <= 1.12 && hasLineOfSight(state, enemy.x, enemy.z, point.x, point.z)
+          const victim = team.find(member => member.hp > 0 && inBiteRange(member))
+          if (state.dodgeOrigin && inBiteRange(state.dodgeOrigin)) perfectDodge(state)
           if (victim) {
             hurtRaidMember(state, victim, enemy.damage, Math.cos(a), Math.sin(a), enemy.elite ? '霜鬃狼王' : '寒霜恶狼', 4.0)
             enemy.stateTimer = 0
@@ -1894,6 +1931,8 @@ export function stepRaid(state: RaidState, input: RaidInput, dt: number) {
   for (const member of raidTeam(state)) member.hurtCooldown = Math.max(0, member.hurtCooldown - dt)
   state.dodgeCooldown = Math.max(0, state.dodgeCooldown - dt)
   state.dodgeInvuln = Math.max(0, state.dodgeInvuln - dt)
+  if (state.dodgeInvuln <= DODGE_INVULN - PERFECT_WINDOW) state.dodgeOrigin = null
+  state.counterTimer = Math.max(0, state.counterTimer - dt)
   state.lungeTimer = Math.max(0, state.lungeTimer - dt)
   state.noiseTimer = Math.max(0, state.noiseTimer - dt)
   state.spread = Math.max(0, state.spread - dt * 1.9)
@@ -1961,7 +2000,7 @@ export function stepRaid(state: RaidState, input: RaidInput, dt: number) {
   const normZ = hasMove ? input.moveZ / magnitude : 0
   const { x: startX, z: startZ } = state.player
 
-  if (state.dodgeTimer <= 0) {
+  if (state.dodgeTimer <= dt) {
     if (input.aimAngle !== undefined && Number.isFinite(input.aimAngle)) {
       state.player.angle = input.aimAngle
     } else if (hasMove) {
@@ -1972,7 +2011,10 @@ export function stepRaid(state: RaidState, input: RaidInput, dt: number) {
   if (input.dodge && state.dodgeTimer <= 0 && state.dodgeCooldown <= 0 && state.stamina >= DODGE_COST && !state.staminaExhausted) {
     state.dodgeTimer = DODGE_DURATION
     state.dodgeInvuln = DODGE_INVULN
-    state.dodgeCooldown = DODGE_DURATION + DODGE_COOLDOWN
+    state.dodgeCooldown = DODGE_COOLDOWN
+    state.dodgeOrigin = { x: startX, z: startZ }
+    state.player.vx = state.player.vz = 0
+    state.lungeTimer = 0
     state.dodgeAngle = hasMove ? Math.atan2(normZ, normX) : state.player.angle
     state.stamina = Math.max(0, state.stamina - DODGE_COST)
     if (state.stamina < 6) state.staminaExhausted = true
@@ -1984,11 +2026,12 @@ export function stepRaid(state: RaidState, input: RaidInput, dt: number) {
   }
 
   if (state.dodgeTimer > 0) {
-    state.dodgeTimer = Math.max(0, state.dodgeTimer - dt)
+    const rollStep = Math.min(state.dodgeTimer, dt)
+    const t = (state.dodgeTimer - rollStep * .5) / DODGE_DURATION
+    state.dodgeTimer -= rollStep
     state.sprinting = false
-    const t = state.dodgeTimer / DODGE_DURATION
     const curve = .48 + Math.sin(t * Math.PI) * .72
-    moveActor(state, state.player, Math.cos(state.dodgeAngle) * DODGE_SPEED * curve * dt, Math.sin(state.dodgeAngle) * DODGE_SPEED * curve * dt)
+    moveActor(state, state.player, Math.cos(state.dodgeAngle) * DODGE_SPEED * curve * rollStep, Math.sin(state.dodgeAngle) * DODGE_SPEED * curve * rollStep)
   } else {
     const wantsSprint = !!input.sprint && hasMove && !state.staminaExhausted && !input.search && !input.extract && !(input.revive && canReviveCompanion(state))
     state.sprinting = wantsSprint && state.stamina > 2

@@ -100,6 +100,14 @@ export function createRaidAudio() {
       tone(105, 44, .2, .14, 'sawtooth')
       burst(.15, .1, 420, 'lowpass')
     },
+    perfectDodge() {
+      tone(480, 1110, .1, .064, 'triangle')
+      tone(996, 1494, .19, .045, 'sine', .055)
+    },
+    counter() {
+      burst(.09, .08, 2800, 'bandpass')
+      tone(370, 62, .2, .15, 'triangle')
+    },
     dodge() {
       burst(.18, .085, 1300, 'bandpass')
       tone(240, 130, .14, .035, 'sine')

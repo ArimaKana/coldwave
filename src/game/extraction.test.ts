@@ -395,6 +395,65 @@ describe('raid companion survival and settlement', () => {
 })
 
 describe('real-time raid simulation', () => {
+  it('rewards one close dodge per roll and boosts only the next successful player hit', () => {
+    const raid = createRaid(session())
+    raid.enemies = []
+    raid.obstacles = []
+    raid.barrels = []
+    const shot = { id: 1, x: 2, z: 24, angle: 0, speed: 15, damage: 10, rangeLeft: 5 }
+    raid.projectiles.push(shot, { ...shot, id: 2 })
+    stepRaid(raid, { ...idle, moveX: 1, dodge: true }, .04)
+    expect(raid.events.filter(ev => ev.type === 'perfectDodge')).toHaveLength(1)
+    expect(raid.stamina).toBe(85)
+    expect(raid.player.hp).toBe(100)
+    raid.projectiles = []
+    for (let i = 0; i < 8; i++) stepRaid(raid, idle, .04)
+    stepRaid(raid, { ...idle, attack: true }, .04)
+    expect(raid.counterTimer).toBeGreaterThan(0)
+    const target = enemy({ x: raid.player.x + .8, hp: 100, maxHp: 100, cooldown: 9 })
+    raid.enemies.push(target)
+    raid.player.cooldown = 0
+    stepRaid(raid, { ...idle, attack: true }, .04)
+    expect(raid.events.some(ev => ev.type === 'counter')).toBe(true)
+    expect(target.hp).toBe(78)
+    expect(raid.counterTimer).toBe(0)
+    raid.player.cooldown = 0
+    stepRaid(raid, { ...idle, attack: true }, .04)
+    expect(target.hp).toBe(64)
+  })
+
+  it('ignores shots stopped by cover and early rolls outside the perfect timing window', () => {
+    const raid = createRaid(session())
+    raid.enemies = []
+    raid.obstacles = [{ kind: 'wall', x: 2.9, z: 24, w: .3, d: 3, h: 2 }]
+    raid.projectiles.push({ id: 1, x: 3.15, z: 24, angle: Math.PI, speed: 30, damage: 8, rangeLeft: 8 })
+    stepRaid(raid, { ...idle, dodge: true, moveZ: 1 }, .04)
+    expect(raid.counterTimer).toBe(0)
+    for (let i = 0; i < 5; i++) stepRaid(raid, idle, .04)
+    raid.projectiles.push({ id: 2, x: raid.player.x, z: raid.player.z, angle: 0, speed: 20, damage: 8, rangeLeft: 2 })
+    stepRaid(raid, idle, .016)
+    expect(raid.player.hp).toBe(100)
+    expect(raid.counterTimer).toBe(0)
+  })
+
+  it('recognizes leaving a slam just before impact and expires an unused counter', () => {
+    const raid = createRaid(session(), partner)
+    raid.obstacles = []
+    const bear = enemy({ x: 4.85, kind: 'bear', aiState: 'telegraph', telegraphKind: 'slam', stateTimer: .08, alertLevel: 'spotted', pursuitTimer: 2 })
+    raid.enemies = [bear]
+    raid.companion!.cooldown = .12
+    stepRaid(raid, { ...idle, dodge: true, moveX: -1 }, .05)
+    stepRaid(raid, idle, .05)
+    expect(raid.counterTimer).toBeGreaterThan(0)
+    expect(raid.player.hp).toBe(100)
+    stepRaid(raid, idle, .05)
+    expect(raid.events.some(ev => ev.type === 'hit' && ev.source === 'companion')).toBe(true)
+    expect(raid.counterTimer).toBeGreaterThan(0)
+    raid.enemies = []
+    for (let i = 0; i < 38; i++) stepRaid(raid, idle, .05)
+    expect(raid.counterTimer).toBe(0)
+  })
+
   it('keeps gear left in storage and punches only one target within reach', () => {
     const state = playing()
     state.equipment.axe = 1

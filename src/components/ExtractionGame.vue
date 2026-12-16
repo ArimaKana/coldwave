@@ -5,6 +5,7 @@ import RaidJoystick from './RaidJoystick.vue'
 import RaidPauseMenu from './RaidPauseMenu.vue'
 import {
   abandonRaid, atExtraction, canReviveCompanion, createRaid, EXTRACT_DURATION, EXTRACTION_POINT, nearbySearchTarget,
+  COUNTER_DURATION, COUNTER_MULTIPLIER, DODGE_COST, DODGE_COOLDOWN,
   RAID_WORLD_SIZE, raidResult, REVIVE_DURATION, screenVectorToWorld, stepRaid, type RaidLootItem,
 } from '../game/raid'
 import { DRONE_VISION_RADIUS, exploredRatio, isPointExplored, isPointVisible } from '../game/raidFog'
@@ -70,6 +71,8 @@ const hud = ref({
   extractionProgress: 0,
   reviveProgress: 0,
   dodgeReady: true,
+  dodgeCharge: 1,
+  counter: 0,
   spread: 0,
   notice: state.notice.text,
   noticeVisible: true,
@@ -108,6 +111,7 @@ let firePulse = false
 let fireButtonPulse = false
 let meleeHeld = false
 let meleePulse = false
+let bufferedAttack: { kind: 'fire' | 'melee'; until: number } | null = null
 let dodgePulse = false
 let switchPulse = false
 let reloadPulse = false
@@ -424,7 +428,9 @@ function syncHud() {
   h.searchProgress = state.searchDuration > 0 ? state.searchProgress / state.searchDuration : 0
   h.extractionProgress = Math.min(1, state.extractionProgress / EXTRACT_DURATION)
   h.reviveProgress = Math.min(1, state.reviveProgress / REVIVE_DURATION)
-  h.dodgeReady = state.dodgeCooldown <= 0 && state.stamina >= 28 && !state.staminaExhausted
+  h.dodgeReady = state.dodgeCooldown <= 0 && state.stamina >= DODGE_COST && !state.staminaExhausted
+  h.dodgeCharge = Math.min(1 - state.dodgeCooldown / DODGE_COOLDOWN, state.stamina / DODGE_COST)
+  h.counter = state.counterTimer / COUNTER_DURATION
   h.spread = state.spread
   h.notice = state.notice.text
   h.noticeVisible = state.notice.ttl > 0 && state.status === 'playing' && !state.extractionProgress
@@ -493,6 +499,7 @@ function keydown(event: KeyboardEvent) {
   if (key === 'q' && !event.repeat) healPulse = true
   if (key === 'r' && !event.repeat) reloadPulse = true
   if (key === 'c' && !event.repeat) dodgePulse = true
+  if (key === ' ' && !event.repeat) meleePulse = true
   if (key === 'tab' && !event.repeat) switchPulse = true
   if (key === '1' && !event.repeat) selectWeapon(carriedWeapon)
   if (key === '2' && !event.repeat) selectWeapon(meleeSlot)
@@ -560,6 +567,7 @@ function clearReviveHold() {
 }
 function clearInput() {
   keys.clear()
+  bufferedAttack = null
   clearReviveHold()
   clearFireButton()
   mouseFire = false; firePulse = false; meleeHeld = false; meleePulse = false
@@ -589,6 +597,12 @@ function animate(now: number) {
       const vertical = (keys.has('s') ? 1 : 0) - (keys.has('w') ? 1 : 0) + leftStick.y
       const movement = screenVectorToWorld(horizontal, vertical)
       const aimAngle = coarse.value ? stickAim : raidView.aim()
+      // Only queue a fresh tap in the last 140 ms of recovery. Holding and
+      // releasing an attack must never leave a second attack in the queue.
+      if (firePulse || fireButtonPulse || meleePulse) {
+        bufferedAttack = { kind: meleePulse ? 'melee' : 'fire', until: state.elapsed + .14 }
+      }
+      if (switchPulse || dodgePulse || reloadPulse || (bufferedAttack && state.elapsed > bufferedAttack.until)) bufferedAttack = null
       if (switchPulse || !isFirearm(state.activeWeapon) || state.ammo <= 0) clearFireButton()
       if (!state.defibrillatorReady || !state.companion || state.companion.hp > 0) clearReviveHold()
       stepRaid(state, {
@@ -598,8 +612,8 @@ function animate(now: number) {
         aimAssist: aimAssistEnabled.value && (coarse.value || aimAngle !== undefined)
           ? { mode: coarse.value ? 'touch' : 'mouse', canTarget: raidView.canAssistTarget }
           : undefined,
-        fire: mouseFire || firePulse || fireButtonPointer.value !== null || fireButtonPulse,
-        attack: meleeHeld || meleePulse || keys.has(' '),
+        fire: mouseFire || bufferedAttack?.kind === 'fire' || fireButtonPointer.value !== null,
+        attack: meleeHeld || bufferedAttack?.kind === 'melee' || keys.has(' '),
         search: searchHeld || keys.has('e'),
         extract: extractHeld || keys.has('f'),
         heal: healPulse,
@@ -609,6 +623,7 @@ function animate(now: number) {
         switchWeapon: switchPulse,
         reload: reloadPulse,
       }, dt)
+      if (bufferedAttack && state.events.some(ev => (ev.type === 'shot' || ev.type === 'melee') && ev.actorId === state.player.id)) bufferedAttack = null
       if (state.companion?.hp === 0 && state.events.some(event => event.type === 'hit' && event.target === 'companion' && event.killed)) {
         emit('companionDefeated', state.defibrillatorReady)
       }
@@ -617,7 +632,8 @@ function animate(now: number) {
         emit('companionRevived')
       }
       urgentHud = state.events.some(event =>
-        event.type === 'loot' || event.type === 'heal' || event.type === 'weaponSwitch' || event.type === 'reloadComplete',
+        event.type === 'loot' || event.type === 'heal' || event.type === 'weaponSwitch' || event.type === 'reloadComplete'
+        || event.type === 'perfectDodge' || event.type === 'counter' || event.type === 'dodge',
       )
       healPulse = false
       firePulse = false
@@ -744,6 +760,7 @@ onBeforeUnmount(() => {
             <span><GameIcon name="health" :size="15" />生命 <strong>{{ Math.ceil(hud.hp) }}<small>/ {{ hud.maxHp }}</small></strong></span>
             <div><i :style="{ width: `${healthPercent}%` }"></i></div>
             <div class="raid-stamina-bar" :class="{ exhausted: hud.staminaExhausted }"><i :style="{ width: `${staminaPercent}%` }"></i></div>
+            <div v-if="!hud.dodgeReady" class="raid-dodge-charge"><i :style="{ width: `${hud.dodgeCharge * 100}%` }"></i></div>
           </div>
           <div v-if="state.companion || state.drone || state.wheelbot" class="raid-squad-stack">
             <div v-if="state.companion" class="raid-companion" :class="{ fallen: hud.companionHp === 0 }">
@@ -783,6 +800,10 @@ onBeforeUnmount(() => {
         <span class="raid-kills"><GameIcon name="complete" :size="16" /><small>击倒</small><strong>{{ String(hud.kills).padStart(2, '0') }}</strong></span>
       </div>
 
+      <div v-if="hud.counter > 0" class="raid-counter" role="status">
+        <GameIcon name="wind" :size="15" />完美闪避 <strong>反击 ×{{ COUNTER_MULTIPLIER }}</strong>
+        <i :style="{ transform: `scaleX(${hud.counter})` }"></i>
+      </div>
       <div v-if="hud.combo >= 2" class="raid-combo-badge" aria-live="polite"><strong>{{ hud.combo }}×</strong><span>连击</span></div>
 
       <!-- Duckov-style Itemized Loot Popup Feed -->

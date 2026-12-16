@@ -133,6 +133,7 @@ export function updateCombatHumanoid(root: Model.Group, anim: HumanoidAnimState,
   const blend = 1 - Math.exp(-Math.min(dt, .05) * 18)
   const approach = (a: number, b: number, factor = blend) => Model.lerp(a, b, factor)
 
+  rig.motion.position.z = 0
   if (input.dead) {
     anim.deathProgress = Math.min(1, anim.deathProgress + dt * 3.2)
     const p = 1 - Math.pow(1 - anim.deathProgress, 3)
@@ -164,8 +165,11 @@ export function updateCombatHumanoid(root: Model.Group, anim: HumanoidAnimState,
   if (input.dodgeProgress > 0) {
     const t = input.dodgeProgress
     const arc = Math.sin(t * Math.PI)
-    rig.motion.position.y = .12 + arc * .45
-    rig.motion.rotation.x = t * Math.PI * 2
+    // The rig origin is at the feet. Rotate around the tucked torso to keep the roll above ground.
+    const pitch = t * Math.PI * 2
+    rig.motion.position.y = .72 * (1 - Math.cos(pitch)) + arc * .14
+    rig.motion.position.z = -.72 * Math.sin(pitch)
+    rig.motion.rotation.x = pitch
     rig.motion.rotation.z = 0
     rig.spine.rotation.set(.38, 0, 0)
     rig.head.rotation.set(.48, 0, 0)

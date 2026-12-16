@@ -4,7 +4,7 @@ import GameIcon from './GameIcon.vue'
 import RaidJoystick from './RaidJoystick.vue'
 import RaidPauseMenu from './RaidPauseMenu.vue'
 import {
-  abandonRaid, atExtraction, canReviveCompanion, createRaid, EXTRACTION_POINT, nearbySearchTarget,
+  abandonRaid, atExtraction, canReviveCompanion, createRaid, EXTRACT_DURATION, EXTRACTION_POINT, nearbySearchTarget,
   RAID_WORLD_SIZE, raidResult, REVIVE_DURATION, screenVectorToWorld, stepRaid, type RaidLootItem,
 } from '../game/raid'
 import { DRONE_VISION_RADIUS, exploredRatio, isPointExplored, isPointVisible } from '../game/raidFog'
@@ -416,12 +416,12 @@ function syncHud() {
   h.nearbyKind = nearTarget?.kind ?? null
   h.atExit = atExtraction(state)
   h.searchProgress = state.searchDuration > 0 ? state.searchProgress / state.searchDuration : 0
-  h.extractionProgress = state.extractionProgress / 1.2
+  h.extractionProgress = Math.min(1, state.extractionProgress / EXTRACT_DURATION)
   h.reviveProgress = Math.min(1, state.reviveProgress / REVIVE_DURATION)
   h.dodgeReady = state.dodgeCooldown <= 0 && state.stamina >= 28 && !state.staminaExhausted
   h.spread = state.spread
   h.notice = state.notice.text
-  h.noticeVisible = state.notice.ttl > 0
+  h.noticeVisible = state.notice.ttl > 0 && state.status === 'playing' && !state.extractionProgress
   h.zoneName = state.currentZoneName
   h.distanceToExit = Math.hypot(state.player.x - EXTRACTION_POINT.x, state.player.z - EXTRACTION_POINT.z)
   h.exploredPercent = Math.round(exploredRatio(state.fog) * 100)

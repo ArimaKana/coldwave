@@ -731,6 +731,10 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
   }
 
   function spawnExtractionFlare(x: number, z: number) {
+    for (let i = 0; i < 12; i++) {
+      const dx = Math.cos(i * Math.PI / 6), dz = Math.sin(i * Math.PI / 6)
+      spawnSmoke(x + dx * 1.52, .14, z + dz * 1.52, dx * 2.8, .9, dz * 2.8, 1.32, .04, .78)
+    }
     spawnRing(x, .1, z, mRingGreen, .4, 3.8, .58)
     spawnRing(x, .14, z, mRingCyan, .2, 2.9, .46)
     spawnSparks(x, .8, z, 28, mLootMint, 5.2)

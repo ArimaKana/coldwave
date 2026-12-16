@@ -17,11 +17,12 @@ import {
   type BeastAnimState, type DroneAnimState, type HumanoidAnimState, type WheelbotAnimState,
 } from './raidAnimation'
 import { createRaidVfx } from './raidVfx'
+import { addRaidLighting, paintRaidDetails } from './raidEnvironment'
 import { GUNFIRE, sampleGunRecoil } from './raidGunfire'
 import { createRaidAudio } from '../game/raidAudio'
 import { isFirearm } from '../game/firearms'
 import { meleeWeapon, weaponName, type RaidWeapon } from '../game/extraction'
-import { canReviveCompanion, EXTRACTION_POINT, nearbySearchTarget, RAID_SHOT_HEIGHT, RAID_WORLD_SIZE, raiderWeapon, REVIVE_DURATION, type RaidEnemy, type RaidEvent, type RaidLootItem, type RaidState } from '../game/raid'
+import { canReviveCompanion, EXTRACT_DURATION, EXTRACTION_POINT, nearbySearchTarget, RAID_SHOT_HEIGHT, RAID_WORLD_SIZE, raiderWeapon, REVIVE_DURATION, type RaidEnemy, type RaidEvent, type RaidLootItem, type RaidState } from '../game/raid'
 import { isPointExplored, isPointVisible } from '../game/raidFog'
 import type { CharacterAppearance } from '../game/types'
 import type { GraphicsQuality } from '../game/settings'
@@ -221,6 +222,8 @@ function raidGroundTexture(state: RaidState) {
     ctx.strokeRect(x0, y0, dw, dd)
   }
 
+  paintRaidDetails(ctx, state, scale, random)
+
   // Fine surface snow/concrete grain across entire map
   for (let i = 0; i < 9000; i++) {
     ctx.fillStyle = random() > .5 ? `rgba(255,255,255,${random() * .11})` : `rgba(20,34,42,${random() * .07})`
@@ -285,9 +288,9 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
   renderer.scene.shadowResolution = ShadowResolution.Medium
   renderer.scene.shadowDistance = 56
   new Model.Tint('#122230').toLinear(renderer.scene.background.solidColor)
-  renderer.hemisphere(new Model.Tint('#c9e3f0'), new Model.Tint('#2c3942'), 1.62)
-  renderer.scene.shaderData.setFloat('scene_Exposure', 1.18)
-  const sun = renderer.sunlight(new Model.Vector3(-14, 28, 18), new Model.Vector3(10, 0, 10), new Model.Tint('#ffe4b8'), 3.3)
+  renderer.hemisphere(new Model.Tint('#9fd1ea'), new Model.Tint('#3d5669'), .89)
+  renderer.scene.shaderData.setFloat('scene_Exposure', 1.1)
+  const sun = renderer.sunlight(new Model.Vector3(-14, 20, 18), new Model.Vector3(10, 0, 10), new Model.Tint('#b5dcff'), 1.8)
   sun.shadowType = options.quality === 'high' ? ShadowType.SoftLow : ShadowType.None
 
   // Dynamic world-space Fog of War texture (R = live visibility, G = explored memory).
@@ -376,12 +379,19 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
 
   const extractionLight = renderer.pointLight()
   extractionLight.distance = 7
-  extractionLight.color.set(.22, 1.55, .82, 1)
-  extractionLight.entity.transform.position = new Model.Vector3(EXTRACTION_POINT.x, 1.4, EXTRACTION_POINT.z)
+  extractionLight.entity.transform.position = new Model.Vector3(EXTRACTION_POINT.x - .85, 1.6, EXTRACTION_POINT.z)
+
+  const playerLight = renderer.pointLight()
+  playerLight.distance = 4.6
+  playerLight.color.set(2, 1.6, 1.26, 1)
 
   // Ground slab (exact 1:1 UV match to [0, RAID_WORLD_SIZE]) + dark outer skirt + obstacles + arena perimeter framing
   const groundTexture = raidGroundTexture(state)
-  const groundMaterial = new Model.Surface({ color: '#dae4e7', map: groundTexture, bumpMap: groundTexture, bumpScale: .015, roughness: .8 })
+  const floorLights = addRaidLighting(staticRoot, state, palette)
+  const groundMaterial = new Model.Surface({
+    color: '#9fb4bf', map: groundTexture, bumpMap: groundTexture, bumpScale: .002, roughness: .48,
+    emissiveMap: floorLights, emissive: '#ffffff', emissiveIntensity: 1.24,
+  })
   const center = RAID_WORLD_SIZE / 2
   box(staticRoot, state.location.palette.ground, center, -.18, center, RAID_WORLD_SIZE, .36, RAID_WORLD_SIZE, groundMaterial)
   box(staticRoot, '#182b3a', center, -.42, center, RAID_WORLD_SIZE + 12, .22, RAID_WORLD_SIZE + 12, palette.darkMetal)
@@ -389,26 +399,34 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
   staticRoot.add(createArenaPerimeter(state.location, palette, RAID_WORLD_SIZE))
   flattenStaticMeshes(staticRoot)
 
-  // Extraction zone beacon with holographic rings, sweeping scanner & waving flag
+  // Keep the flag off the spawn position. The inner scanner contracts while holding.
   const extraction = new Model.Group()
   extraction.position.set(EXTRACTION_POINT.x, .03, EXTRACTION_POINT.z)
-  const extractMats: Model.Surface[] = []
-  for (const [radius, opacity] of [[1.42, .88], [1.68, .42], [.92, .45]] as const) {
-    const m = new Model.Unlit({ color: '#79f2b4', transparent: true, opacity, depthWrite: false, additive: true })
-    extractMats.push(m)
-    const ring = new Model.Mesh(Model.torus(radius, .028, 6, 56), m)
+  const beaconGreen = palette.unlit('beacon', { color: '#69ffc3', transparent: true, opacity: .88, depthWrite: false, additive: true })
+  function beaconRing(radius: number, thickness: number) {
+    const ring = new Model.Mesh(Model.torus(radius, thickness, 6, 56), beaconGreen)
     ring.rotation.x = Math.PI / 2
     extraction.add(ring)
+    return ring
   }
-  const beamMat = new Model.Unlit({ color: '#68e4a8', transparent: true, opacity: .075, depthWrite: false, additive: true, doubleSided: true })
-  extractMats.push(beamMat)
-  const beam = new Model.Mesh(Model.cylinder(.4, 1.32, 5.2, 32, 1, true), beamMat)
-  beam.position.y = 2.6
-  extraction.add(beam)
+  beaconRing(1.48, .026)
+  const scanner = beaconRing(1.38, .016)
+  const beams = new Model.Group()
+  for (let i = 0; i < 12; i++) {
+    const a = i * Math.PI / 6
+    const x = Math.cos(a) * 1.65, z = Math.sin(a) * 1.65
+    const lamp = box(extraction, '', x, .035, z, .12, .07, .23, beaconGreen)
+    lamp.rotation.y = -a
+    lamp.castShadow = false
+    const ray = new Model.Mesh(Model.cone(.052, 1, 5), beaconGreen)
+    ray.position.set(x, .5, z)
+    beams.add(ray)
+  }
+  extraction.add(beams)
   const flagPole = new Model.Mesh(Model.cylinder(.026, .038, 2.5, 8), palette.metal)
-  flagPole.position.y = 1.25
+  flagPole.position.set(-1.56, 1.25, -.58)
   extraction.add(flagPole)
-  const extractionFlag = box(extraction, '#79f2b4', .58, 2.32, 0, .92, .44, .03, palette.glow('#79f2b4', 1.8))
+  const extractionFlag = box(extraction, '#79f2b4', -1.1, 2.27, -.58, .92, .44, .03, palette.glow('#79f2b4', 1.8))
   dynamicRoot.add(extraction)
 
   // VFX engine
@@ -607,6 +625,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
   let hitstop = 0
   let lastEventTick = -1
   let elapsed = 0
+  let departure = 0
   let searchTickTimer = 0
   let reviveTickTimer = 0
   let pointerNdcX = 0
@@ -787,8 +806,8 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
       } else if (ev.type === 'reloadComplete') {
         audio.reloadComplete()
       } else if (ev.type === 'extract') {
-        vfx.spawnExtractionFlare(ev.x, ev.z)
-        floater('撤离成功!', new Model.Vector3(ev.x, 1.7, ev.z), 'extracted')
+        vfx.spawnExtractionFlare(EXTRACTION_POINT.x, EXTRACTION_POINT.z)
+        floater('撤离成功', new Model.Vector3(ev.x, 2.3, ev.z), 'extracted')
         audio.extract()
       }
     }
@@ -815,7 +834,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
     const rect = host.getBoundingClientRect()
     hostBounds = { left: rect.left, top: rect.top, width: Math.max(1, rect.width), height: Math.max(1, rect.height) }
     const aspect = viewportWidth / viewportHeight
-    const viewHeight = viewportWidth < 600 ? 15.0 : 13.6
+    const viewHeight = viewportWidth < 600 ? 15 : 12.4
     camera.left = -viewHeight * aspect / 2
     camera.right = viewHeight * aspect / 2
     camera.top = viewHeight / 2
@@ -830,6 +849,10 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
   resize()
 
   function updateCamera(dt: number) {
+    if (state.status === 'extracted' && !reducedMotion.matches) {
+      departure = Math.min(1, departure + dt / .8)
+      camera.zoom = 1 - .22 * departure * (2 - departure)
+    }
     const targetLookX = pointerActive ? (pointerNdcX - pointerNdcY) * 1.15 : Math.cos(state.player.angle) * .8
     const targetLookZ = pointerActive ? (-pointerNdcX - pointerNdcY) * 1.15 : Math.sin(state.player.angle) * .8
     const lookSmooth = 1 - Math.exp(-dt * 5.2)
@@ -866,6 +889,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
     }
     elapsed += visualDt
     updateCamera(dt)
+    playerLight.entity.transform.position.set(state.player.x + .62, 2.42, state.player.z + .62)
 
     // Update Player
     const pMoved = Math.hypot(state.player.x - player.previous.x, state.player.z - player.previous.z)
@@ -1178,13 +1202,13 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
     }
 
     const searching = state.searchProgress > 0 && !!near
-    const extracting = state.extractionProgress > 0
+    const extracting = state.extractionProgress > 0 && state.status === 'playing'
     if (reviving || searching || extracting) {
       const ratio = reviving
         ? Math.min(1, state.reviveProgress / REVIVE_DURATION)
         : searching
           ? Math.min(1, state.searchProgress / Math.max(.01, near!.duration))
-          : Math.min(1, state.extractionProgress / 1.2)
+          : Math.min(1, state.extractionProgress / EXTRACT_DURATION)
       const pos = reviving && state.companion
         ? projectCoords(state.companion.x, 1.15, state.companion.z)
         : searching && near
@@ -1203,17 +1227,20 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
       progressRingVisible = false
     }
 
-    const exitPosition = projectCoords(EXTRACTION_POINT.x, 2.95, EXTRACTION_POINT.z)
-    if (exitLabelVisible !== exitPosition.visible) {
-      extractionLabel.style.opacity = exitPosition.visible ? '1' : '0'
-      exitLabelVisible = exitPosition.visible
+    const exitPosition = projectCoords(EXTRACTION_POINT.x - 1.2, 2.7, EXTRACTION_POINT.z - .58)
+    const showExit = exitPosition.visible && !extracting && state.status === 'playing'
+    if (exitLabelVisible !== showExit) {
+      extractionLabel.style.opacity = showExit ? '1' : '0'
+      exitLabelVisible = showExit
     }
-    if (exitPosition.visible) {
+    if (showExit) {
       extractionLabel.style.transform = `translate3d(${exitPosition.x.toFixed(1)}px,${exitPosition.y.toFixed(1)}px,0) translate(-50%,-100%)`
     }
-    extraction.rotation.y = elapsed * (extracting ? 1.4 : .25)
-    extraction.scale.fill(1 + Math.sin(elapsed * (extracting ? 9 : 3)) * .035)
-    extractionFlag.rotation.y = -extraction.rotation.y + Math.sin(elapsed * 2.4) * .16
+    const charge = state.status === 'extracted' ? 1 : Math.min(1, state.extractionProgress / EXTRACT_DURATION)
+    scanner.scale.fill(1 - .6 * charge + Math.sin(elapsed * 3) * .045)
+    beams.scale.y = .18 + .09 * Math.sin(elapsed * 4) + charge * 1.75 + departure * 4
+    extractionLight.color.set(.32, 1.65, 1.28, 1).scale(1 + charge * 1.5)
+    extractionFlag.rotation.y = Math.sin(elapsed * 2.4) * .16
 
     // VFX + Floating numbers
     vfx.update(visualDt, elapsed, state)
@@ -1279,7 +1306,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
       palette.dispose()
       groundMaterial.dispose()
       groundTexture.dispose()
-      for (const m of extractMats) m.dispose()
+      floorLights.dispose()
       worldUI.remove()
       sceneHost.remove()
     },

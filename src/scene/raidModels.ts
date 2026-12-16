@@ -5,6 +5,7 @@ import { createTree } from './models'
 import { getCharacterRig } from './characters'
 import type { RaidContainerKind, RaidRect } from '../game/raid'
 import type { RaidWeapon, SurfaceLocation } from '../game/extraction'
+import { EXTRACTION_POINT } from '../game/raidMaps'
 
 export interface BeastLegRig {
   hip: Model.Group
@@ -376,7 +377,6 @@ function sandbagWall(obstacle: RaidRect, p: RaidPalette) {
 }
 
 const sharedGeometries = {
-  lampPool: Model.cylinder(.08, 1.5, .02, 20),
   crateGlow: Model.torus(.52, .022, 6, 24),
   crateBeaconRare: Model.cylinder(.04, .34, 2.4, 14, 1, true),
   crateBeaconStd: Model.cylinder(.04, .34, 1.45, 14, 1, true),
@@ -400,13 +400,8 @@ function streetLamp(obstacle: RaidRect, p: RaidPalette) {
   cylinder(root, p.metal, 0, h * .5, 0, .055, .08, h, 10)
   bar(root, p.metal, new Model.Vector3(0, h - .15, 0), new Model.Vector3(.72, h + .1, 0), .04)
   rounded(root, p.darkMetal, .78, h + .08, 0, .38, .12, .22, .03)
-  rounded(root, p.glow('#ffd898', 2.4), .78, h - .01, 0, .28, .06, .16, .02)
-  const pool = new Model.Mesh(
-    sharedGeometries.lampPool,
-    p.unlit('lamp-pool', { color: '#ffd999', transparent: true, opacity: .12, depthWrite: false, fog: true }),
-  )
-  pool.position.set(.75, .025, 0)
-  root.add(pool)
+  rounded(root, p.glow('#ffe6ab', 2.4), .78, h + .02, 0, .39, .08, .24, .02)
+  for (const y of [.44, .61]) cylinder(root, p.hazard, 0, y, 0, .085, .085, .08, 10)
   return root
 }
 
@@ -586,6 +581,24 @@ export function createArenaPerimeter(location: SurfaceLocation, p: RaidPalette, 
   const accent = p.surface(location.palette.accent, .62, .15)
   const edges = [.18, size - .18]
   const posts = Math.round(size / 3)
+  // The evacuation line runs outside the playable fence, behind the pad.
+  for (const sign of [-1, 1]) {
+    const z = EXTRACTION_POINT.z + sign * 4
+    cylinder(root, p.darkMetal, -.8, 1.6, z, .09, .16, 3.2)
+    rounded(root, p.metal, -.8, 3, z, 1.18, .11, .14)
+    for (const y of [.82, 1.1, 1.38]) cylinder(root, p.hazard, -.8, y, z, .16, .16, .12)
+    cylinder(root, p.glow('#ffb860'), -.8, 3.28, z, .08, .12, .18)
+  }
+  for (const x of [-1.24, -.36]) {
+    const cable = (t: number) => new Model.Vector3(x, 3 - .78 * (1 - t * t), EXTRACTION_POINT.z + t * 4)
+    for (let i = -5; i < 5; i++) {
+      bar(root, p.rubber, cable(i / 5), cable((i + 1) / 5), .019)
+      if (x > -1 && i % 2 === 0) {
+        const point = cable(i / 5)
+        cylinder(root, p.glow('#ffda94'), x, point.y - .06, point.z, .045, .07, .13)
+      }
+    }
+  }
   for (let i = 0; i < posts; i++) {
     const along = (i + .5) * size / posts
     for (const z of edges) {

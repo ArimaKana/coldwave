@@ -707,7 +707,9 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
   function processEvents() {
     if (lastEventTick === state.elapsed) return
     lastEventTick = state.elapsed
-    let playerShot: Extract<RaidEvent, { type: 'shot' }> | undefined
+    // Hit events precede the shot and the last round can switch to melee.
+    const playerShot = state.events.find((ev): ev is Extract<RaidEvent, { type: 'shot' }> =>
+      ev.type === 'shot' && ev.actorId === state.player.id)
     let confirmedHit: 'hit' | 'crit' | 'kill' | undefined
     for (const ev of state.events) {
       if (ev.type === 'shot') {
@@ -715,7 +717,6 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
         const shotVisible = source !== 'enemy' || isPointVisible(state.fog, ev.x, ev.z)
         if (source !== 'player' && shotVisible) vfx.spawnShot(ev, source)
         if (source === 'player') {
-          playerShot = ev
           player.anim.recoilTime = GUNFIRE[ev.weapon].recovery
           player.anim.pump = ev.weapon === 'shotgun' ? 1 : 0
           recoilDirection.set(-Math.cos(ev.angle), 0, -Math.sin(ev.angle))
@@ -759,7 +760,8 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
           if (anim) anim.meleeSwing = 1
         }
       } else if (ev.type === 'hit') {
-        vfx.spawnHit(ev.x, ev.z, ev.dirX, ev.dirZ, ev.crit, !!ev.killed, ev.target)
+        vfx.spawnHit(ev.x, ev.z, ev.dirX, ev.dirZ, ev.crit, !!ev.killed, ev.target,
+          ev.source === 'player' ? playerShot?.weapon : undefined)
         if (ev.target === 'enemy') {
           const eView = ev.enemyId !== undefined ? enemies.get(ev.enemyId) : undefined
           if (eView?.humanAnim) eView.humanAnim.hurt = 1
@@ -1335,9 +1337,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
     extractionFlag.rotation.y = Math.sin(elapsed * 2.4) * .16
 
     // VFX + Floating numbers
-    vfx.update(visualDt, elapsed, state)
-    // Sample the posed muzzle and show the full flash for its first rendered frame.
-    if (playerShot) vfx.spawnShot(playerShot, 'player', gunModel)
+    vfx.update(visualDt, elapsed, state, playerShot, gunModel)
     for (let i = floaters.length - 1; i >= 0; i--) {
       const item = floaters[i]!
       item.life -= dt

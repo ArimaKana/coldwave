@@ -1,10 +1,21 @@
 import type { FirearmId } from '../game/firearms'
 
+interface Gunfire {
+  kick: number
+  recovery: number
+  flashLife: number
+  flashScale: number
+  flashAspect: number
+  tracerWidth: number
+  tracerLife: number
+  hue: 'gold' | 'frost' | 'ember'
+}
+
 export const GUNFIRE = {
-  pistol: { kick: .55, recovery: .17, flashLife: .07, flashScale: 1.7, tracerWidth: 1.65 },
-  rifle: { kick: .84, recovery: .24, flashLife: .085, flashScale: 2.5, tracerWidth: 2.25 },
-  shotgun: { kick: 1, recovery: .30, flashLife: .095, flashScale: 3.1, tracerWidth: 1.45 },
-} satisfies Record<FirearmId, { kick: number; recovery: number; flashLife: number; flashScale: number; tracerWidth: number }>
+  pistol: { kick: .55, recovery: .17, flashLife: .114, flashScale: 1.85, flashAspect: .71, tracerWidth: .68, tracerLife: .18, hue: 'gold' },
+  rifle: { kick: .84, recovery: .24, flashLife: .14, flashScale: 2.68, flashAspect: .55, tracerWidth: .92, tracerLife: .22, hue: 'frost' },
+  shotgun: { kick: 1, recovery: .30, flashLife: .155, flashScale: 2.42, flashAspect: 1.07, tracerWidth: .43, tracerLife: .175, hue: 'ember' },
+} satisfies Record<FirearmId, Gunfire>
 
 /** Start at full extension, cross the resting pose once, then settle exactly at zero. */
 export function sampleGunRecoil(weapon: FirearmId, timeLeft: number) {

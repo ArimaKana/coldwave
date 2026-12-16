@@ -9,15 +9,15 @@ function streakTexture() {
     for (const sign of [1, -1]) falloff.addColorStop(.5 + sign * d / 2, 'rgba(255,255,255,' + a + ')')
   }
   ctx.fillStyle = falloff
-  ctx.fillRect(0, 0, 128, 128)
-  ctx.globalCompositeOperation = 'destination-in'
-  const ends = ctx.createLinearGradient(0, 0, 128, 0)
-  ends.addColorStop(0, '#fff0')
-  ends.addColorStop(.07, '#fff')
-  ends.addColorStop(.93, '#fff')
-  ends.addColorStop(1, '#fff0')
-  ctx.fillStyle = ends
-  ctx.fillRect(0, 0, 128, 128)
+  // Taper the tail and round the hot leading edge instead of clipping the
+  // sparks into little bars. Bake the profile once for the entire pool.
+  for (let x = 0; x < 128; x++) {
+    const t = (x + .5) / 128
+    const width = (.29 + .83 * Math.sqrt(t)) * Math.min(1, Math.sqrt((1 - t) * 10))
+    ctx.setTransform(1, 0, 0, width, 0, 64 * (1 - width))
+    ctx.globalAlpha = Math.min(1, t * 8, (1 - t) * 17)
+    ctx.fillRect(x, 0, 1, 128)
+  }
   return Model.canvasTexture(c)
 }
 
@@ -40,8 +40,7 @@ export function createRaidStreaks(root: Model.Group, map = streakTexture()) {
   type Hue = keyof typeof colors
   const pool = Array.from({ length: capacity }, () => ({
     x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0, hue: 'gold' as Hue, width: 0, life: 0, age: 0,
-    // A moving streak follows a ballistic path. A fixed one fades in place.
-    moving: false,
+    motion: 'fixed' as 'fixed' | 'spark' | 'wake' | 'bolt' | 'core',
   }))
   let cursor = 0
   function line(x: number, y: number, z: number, dx: number, dy: number, dz: number, hue: Hue, width: number, life: number, moving = false) {
@@ -49,7 +48,19 @@ export function createRaidStreaks(root: Model.Group, map = streakTexture()) {
     cursor = (cursor + 1) % capacity
     s.x = x; s.y = y; s.z = z
     s.dx = dx; s.dy = dy; s.dz = dz
-    s.width = width; s.life = life; s.age = 0; s.hue = hue; s.moving = moving
+    s.width = width; s.life = life; s.age = 0; s.hue = hue
+    s.motion = moving ? 'spark' : 'fixed'
+    return s
+  }
+
+  function trace(x: number, y: number, z: number, endX: number, endY: number, endZ: number, hue: Hue, width: number, life: number) {
+    const dx = endX - x, dy = endY - y, dz = endZ - z
+    const distance = Math.hypot(dx, dy, dz)
+    if (distance < .08) return
+    const duration = life * Math.min(1, .55 + distance * .075)
+    line(x, y, z, dx, dy, dz, hue, width * .66, duration).motion = 'wake'
+    line(x, y, z, dx, dy, dz, hue, width, duration * .77).motion = 'bolt'
+    line(x, y, z, dx, dy, dz, 'white', width * .49, duration * .77).motion = 'core'
   }
 
   function spray(x: number, y: number, z: number, count: number, speed: number, hue: Hue, dx = 0, dz = 0) {
@@ -87,19 +98,32 @@ export function createRaidStreaks(root: Model.Group, map = streakTexture()) {
     const m = mesh.matrices, rgb = mesh.colors!
     let n = 0
     for (const s of pool) {
-      if (s.age >= s.life) continue
+      // A fractional frame at the end of a trace rounds to a zero-width
+      // transform in the GPU buffer. Retire it before writing the instance.
+      if (s.life - s.age < 1e-6) continue
       const k = 1 - s.age / s.life
       let { x, y, z, dx, dy, dz } = s
-      if (s.moving) {
+      let gain = 1, lengthScale = 1.11
+      if (s.motion === 'spark') {
         const t = s.age + .033
         // Analytical drag keeps the silhouette independent of frame rate.
         const travel = (1 - Math.exp(-2.35 * t)) / 2.35
         x += dx * travel; z += dz * travel; y += dy * t - 9 * t * t
         if (y < .03) { s.age = s.life; continue }
-        const shutter = .115 * k
+        const shutter = .092 * k * k
         dx *= shutter * (1 - 2.35 * travel)
         dz *= shutter * (1 - 2.35 * travel)
         dy = (dy - 18 * t) * shutter
+      } else if (s.motion !== 'fixed') {
+        // The contact is instantaneous. Sweep the bright part over its fading
+        // wake without ever extending a quad through the collision point.
+        const wake = s.motion === 'wake'
+        const head = wake ? 1 : Math.min(1, .57 + (1 - k) * 1.19)
+        const tail = wake ? .35 * (1 - k) : head - k * (s.motion === 'core' ? .29 : .57)
+        x += dx * tail; y += dy * tail; z += dz * tail
+        dx *= head - tail; dy *= head - tail; dz *= head - tail
+        lengthScale = 1
+        gain = wake ? .55 * k : 1
       }
       s.age += dt
       // Camera forward is parallel to (1, sqrt(2), 1).
@@ -108,12 +132,12 @@ export function createRaidStreaks(root: Model.Group, map = streakTexture()) {
       const uz = .5 * dy - Math.SQRT1_2 * dx
       const size = s.width * Math.sqrt(k) / Math.max(.01, Math.hypot(ux, uy, uz))
       const o = n * 16
-      m[o] = dx * 1.11; m[o + 1] = dy * 1.11; m[o + 2] = dz * 1.11
+      m[o] = dx * lengthScale; m[o + 1] = dy * lengthScale; m[o + 2] = dz * lengthScale
       m[o + 4] = ux * size; m[o + 5] = uy * size; m[o + 6] = uz * size
       m[o + 8] = .5; m[o + 9] = Math.SQRT1_2; m[o + 10] = .5
       m[o + 12] = x + .5 * dx; m[o + 13] = y + .5 * dy; m[o + 14] = z + .5 * dz
       const color = colors[s.hue]
-      const light = Math.min(reducedMotion ? .56 : 1, 1.7 * k)
+      const light = gain * Math.min(reducedMotion ? .56 : 1, 1.7 * k)
       for (let i = 0; i < 3; i++) rgb[n * 3 + i] = color[i] * light
       n++
     }
@@ -121,5 +145,5 @@ export function createRaidStreaks(root: Model.Group, map = streakTexture()) {
     mesh.visible = n > 0
     mesh.version++
   }
-  return { line, spray, lightning, update, dispose() { root.remove(mesh); mat.dispose(); map.dispose() } }
+  return { line, trace, spray, lightning, update, dispose() { root.remove(mesh); mat.dispose(); map.dispose() } }
 }

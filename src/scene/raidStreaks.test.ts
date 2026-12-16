@@ -56,3 +56,50 @@ it('samples the same physical spark path at different frame rates', () => {
   expect(slow[0]).toBeGreaterThan(0)
   expect(slow).toEqual(sample(15))
 })
+
+it('sweeps the bright core over a wake bounded by the muzzle and point of contact', () => {
+  const { trails, mesh } = fixture()
+  const start = [3, 1.2, 6], end = [-4, .9, 4]
+  trails.trace(3, 1.2, 6, -4, .9, 4, 'frost', .9, .22)
+  const heads: number[] = []
+  for (let frame = 0; frame < 12; frame++) {
+    trails.update(.02, false)
+    if (frame === 0) expect(mesh.count).toBe(3)
+    for (let j = 0; j < mesh.count; j++) {
+      const o = j * 16
+      for (let axis = 0; axis < 3; axis++) {
+        const half = mesh.matrices[o + axis] / 2
+        const center = mesh.matrices[o + 12 + axis]
+        const distance = end[axis] - start[axis]
+        const head = (center + half - start[axis]) / distance
+        const tail = (center - half - start[axis]) / distance
+        expect(tail).toBeGreaterThanOrEqual(-.00001)
+        expect(head).toBeLessThanOrEqual(1.00001)
+        expect(tail).toBeLessThan(head)
+        if (j === 0) expect(head).toBeCloseTo(1)
+        if (j === 2 && axis === 0) heads.push(head)
+      }
+    }
+  }
+  expect(heads[0]).toBeLessThan(heads[1])
+  expect(heads.at(-1)).toBeCloseTo(1)
+  expect(mesh.count).toBe(0)
+  trails.dispose()
+})
+
+it('skips point-blank degenerate traces and reuses the pool for fixed lines', () => {
+  const { trails, mesh } = fixture()
+  trails.trace(0, 1, 0, 0, 1, 0, 'gold', .6, .18)
+  trails.update(0, false)
+  expect(mesh.visible).toBe(false)
+  const capacity = mesh.matrices.length / 16
+  for (let i = 0; i < capacity; i++) trails.trace(1, 1, 1, 3, 1, 2, 'ember', .45, .18)
+  trails.update(.25, false)
+  expect(mesh.count).toBe(capacity)
+  trails.line(0, 1, 0, 4, 0, 0, 'ice', .3, .3)
+  trails.update(.1, false)
+  expect(mesh.count).toBe(1)
+  trails.update(.1, false)
+  expect(mesh.matrices[12]).toBeCloseTo(2)
+  trails.dispose()
+})

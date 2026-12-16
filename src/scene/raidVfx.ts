@@ -7,6 +7,7 @@ import { EXTRACTION_POINT, MELEE_ATTACKS, RAID_MUZZLE_OFFSET, RAID_SHOT_HEIGHT, 
 import { isPointVisible } from '../game/raidFog'
 import { FIREARMS, isFirearm } from '../game/firearms'
 import { GUNFIRE } from './raidGunfire'
+import { makeJetTexture, makeShockTexture } from './raidFlash'
 import { createRaidStreaks } from './raidStreaks'
 
 interface Particle {
@@ -27,6 +28,7 @@ interface Particle {
   startScale: number
   endScale: number
   elongated?: boolean
+  aspect?: number
   flat?: boolean
   sweepStart?: number
   sweepEnd?: number
@@ -234,6 +236,9 @@ function makeSpriteTexture(kind: 'glow' | 'smoke' | 'ring' | 'slash' | 'cross' |
 export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, renderer: Viewport, reducedMotion: MediaQueryList) {
   const streaks = createRaidStreaks(effectsRoot)
   const textures = {
+    jet: makeJetTexture(false),
+    frostJet: makeJetTexture(true),
+    shock: makeShockTexture(),
     flare: makeSpriteTexture('flare'),
     fire: makeSpriteTexture('fire'),
     blade: makeSpriteTexture('blade'),
@@ -256,9 +261,6 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
 
   const mMuzzleWhite = unlit({ color: '#fff4d6', transparent: true, opacity: .88, additive: true })
   const mMuzzleOrange = unlit({ color: '#ffae4a', transparent: true, opacity: .86 })
-  const mTracerPlayer = unlit({ color: '#ffda8e', transparent: true, opacity: .82 })
-  const mTracerPistol = unlit({ color: '#f7dfad', transparent: true, opacity: .76 })
-  const mTracerRifle = unlit({ color: '#fff0c4', transparent: true, opacity: .85 })
   const mTracerAlly = unlit({ color: '#f5dc9e', transparent: true, opacity: .76 })
   const mTracerDrone = unlit({ color: '#a2e4f5', transparent: true, opacity: .68 })
   const mTracerWheelbot = unlit({ color: '#ffd082', transparent: true, opacity: .8 })
@@ -269,13 +271,17 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
   const mSparkRed = unlit({ color: '#e85848', transparent: true, opacity: .9 })
   const mSparkIce = unlit({ color: '#9cd8ee', transparent: true, opacity: .82 })
   const mSmokeLight = unlit({ map: textures.smoke, color: '#8da3b2', transparent: true, opacity: .34, doubleSided: true })
-  const mGunSmoke = unlit({ map: textures.smoke, color: '#586673', transparent: true, opacity: .44, doubleSided: true })
+  const mGunSmoke = unlit({ map: textures.smoke, color: '#c7e2ef', transparent: true, opacity: .38, doubleSided: true })
   const mSmokeDark = unlit({ map: textures.smoke, color: '#192733', transparent: true, opacity: .84, doubleSided: true })
   const mFireGlow = unlit({ map: textures.fire, transparent: true, doubleSided: true })
   const mFireCore = unlit({ map: textures.glow, color: '#ffe7a6', transparent: true, opacity: .86, additive: true, doubleSided: true })
   const light = (map: Model.TextureSource, color: string, opacity = 1) =>
     unlit({ map, color, transparent: true, additive: true, doubleSided: true, opacity })
   const hot = light(textures.flare, '#ffb342')
+  const jet = light(textures.jet, '#ffffff')
+  const frostJet = light(textures.frostJet, '#ffffff')
+  const shock = light(textures.shock, '#ffae57', .72)
+  const frostShock = light(textures.shock, '#74e6ff', .84)
   const frozen = light(textures.flare, '#4cefff')
   const glint = light(textures.flare, '#fff8de')
   const iceSpill = light(textures.glow, '#13b5ff', .75)
@@ -314,9 +320,7 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
   combatAssets.position.set(EXTRACTION_POINT.x, -1, EXTRACTION_POINT.z)
   combatAssets.add(
     new Model.Mesh(gFlashCone, mMuzzleOrange),
-    new Model.Mesh(gTracer, mTracerPlayer),
-    new Model.Mesh(gTracer, mTracerPistol),
-    new Model.Mesh(gTracer, mTracerRifle),
+    ...[jet, frostJet, shock, frostShock].map(mat => new Model.Mesh(gPlane, mat)),
     new Model.Mesh(gTracer, mTracerAlly),
     new Model.Mesh(gTracer, mTracerDrone),
     new Model.Mesh(gTracer, mTracerWheelbot),
@@ -454,7 +458,7 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
       releaseMesh(oldest.node, oldest.poolKeyGeom, oldest.poolKeyMat)
       particles.splice(recycleIndex, 1)
     }
-    if (!p.elongated) p.node.scale.fill(p.startScale)
+    if (!p.elongated) p.node.scale.set(p.startScale, p.startScale * (p.aspect ?? 1), p.startScale)
     particles.push(p)
   }
 
@@ -590,83 +594,94 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
     })
   }
 
-  function spawnImpact(x: number, z: number, angle: number, kind: 'obstacle' | 'barrel') {
+  function spawnImpact(x: number, z: number, angle: number, kind: 'obstacle' | 'barrel', weapon?: keyof typeof GUNFIRE) {
     const dx = Math.cos(angle), dz = Math.sin(angle)
-    flare(x, RAID_SHOT_HEIGHT, z, hot, 1.2, .13)
-    streaks.spray(x - dx * .12, RAID_SHOT_HEIGHT, z - dz * .12, 8, 5, 'gold', -dx, -dz)
+    const icy = weapon === 'rifle' && kind === 'obstacle'
+    const scatter = weapon === 'shotgun'
+    flare(x, RAID_SHOT_HEIGHT, z, icy ? frozen : hot, scatter ? .78 : icy ? 1.65 : 1.2, .13)
+    streaks.spray(x - dx * .12, RAID_SHOT_HEIGHT, z - dz * .12, scatter ? 4 : 8, 5, icy ? 'ice' : 'gold', -dx, -dz)
     if (kind === 'obstacle') {
-      spawnSparks(x, RAID_SHOT_HEIGHT, z, 3, mSparkGold, 2.2, -dx, -dz, .55)
-      spawnSmoke(x, RAID_SHOT_HEIGHT, z, -dx * .4, .32, -dz * .4, .14, .44, .28, 'gun')
+      spawnSparks(x, RAID_SHOT_HEIGHT, z, scatter ? 1 : 3, icy ? mSparkIce : mSparkGold, 2.2, -dx, -dz, .55)
+      spawnSmoke(x, RAID_SHOT_HEIGHT, z, -dx * .78, .44, -dz * .78, .14, scatter ? .43 : .85, .32, 'gun')
     } else {
       spawnSparks(x, .72, z, 5, mSparkGold, 2.8, -dx, -dz, .45)
     }
+  }
+
+  function muzzleSprite(mat: Model.Surface, angle: number, width: number, aspect: number, life: number, offset: number, drift: number) {
+    const node = acquireMesh(gPlane, mat)
+    node.useQuaternion = true
+    Model.Quaternion.rotationYawPitchRoll(Math.PI / 4, -Math.PI / 4, angle, node.orientation)
+    node.renderOrder = 5
+    node.position.copyFrom(_vMuzzle).addScaledVector(_vDir, offset)
+    addParticle({
+      node, poolKeyGeom: gPlane, poolKeyMat: mat, life, maxLife: life,
+      vx: _vDir.x * drift, vy: _vDir.y * drift, vz: _vDir.z * drift,
+      gravity: 0, drag: 0, bounce: false, spinX: 0, spinY: 0, spinZ: 0, flat: true,
+      startScale: width, endScale: .03, aspect,
+    })
   }
 
   function spawnShot(shot: Extract<RaidEvent, { type: 'shot' }>, source: 'player' | 'ally' | 'enemy', gun?: Model.Group | null) {
     const { x, z, angle, weapon, pellets } = shot
     const dx = Math.cos(angle), dz = Math.sin(angle)
     const playerShot = source === 'player'
+    const cold = playerShot && weapon === 'rifle'
     const profile = GUNFIRE[weapon]
-    const flashSize = profile.flashScale * (playerShot ? 1 : .4)
     const flashLife = playerShot ? profile.flashLife : .052
     _vMuzzle.set(x + dx * RAID_MUZZLE_OFFSET, RAID_SHOT_HEIGHT, z + dz * RAID_MUZZLE_OFFSET)
     _vDir.set(dx, 0, dz)
     if (gun?.userData.muzzle) {
       gun.updateWorldMatrix(true, false)
       _vMuzzle.copyFrom(gun.userData.muzzle).transformCoordinate(gun.matrixWorld)
-      _vDir.set(0, 0, 1).transformNormal(gun.matrixWorld).normalize()
     }
     const { x: mx, y: my, z: mz } = _vMuzzle
-
-    if (playerShot) {
-      flare(mx + .12 * dx, my, mz + .12 * dz, hot, .97 * flashSize, .14)
-      spawnRing(mx, .06, mz, amberSpill, flashSize * 1.2, .13, .16)
-      streaks.spray(mx, my, mz, 5, 3.8, 'gold', dx, dz)
-    }
-    const flash = acquireMesh(gFlashCone, mMuzzleOrange)
-    flash.position.copyFrom(_vMuzzle).addScaledVector(_vDir, .11 * flashSize)
-    flash.useQuaternion = true
-    Model.rotateBetween(_vUp, _vDir, flash.orientation)
-    addParticle({
-      node: flash, poolKeyGeom: gFlashCone, poolKeyMat: mMuzzleOrange, vx: dx * .8, vy: 0, vz: dz * .8, life: flashLife, maxLife: flashLife,
-      gravity: 0, drag: 0, bounce: false, spinX: 0, spinY: 0, spinZ: 0,
-      startScale: flashSize, endScale: .14,
-    })
-    const core = acquireMesh(gPlane, mFireCore)
-    core.position.set(mx, my, mz)
-    core.rotation.set(-Math.PI / 3, Math.PI / 4, Math.random() * Math.PI)
-    addParticle({
-      node: core, poolKeyGeom: gPlane, poolKeyMat: mFireCore, vx: 0, vy: 0, vz: 0, life: flashLife * .8, maxLife: flashLife * .8,
-      gravity: 0, drag: 0, bounce: false, spinX: 0, spinY: 0, spinZ: 0,
-      startScale: flashSize * .42, endScale: .06,
-    })
-    if (playerShot) {
-      const tongue = acquireMesh(gBolt, mMuzzleWhite)
-      tongue.position.copyFrom(_vMuzzle).addScaledVector(_vDir, .085 * flashSize)
-      tongue.setOrientation(flash.orientation)
-      tongue.renderOrder = 4
-      const life = flashLife * .65
-      addParticle({
-        node: tongue, poolKeyGeom: gBolt, poolKeyMat: mMuzzleWhite, vx: dx * .8, vy: 0, vz: dz * .8, life, maxLife: life,
-        gravity: 0, drag: 0, bounce: false, spinX: 0, spinY: 0, spinZ: 0,
-        startScale: flashSize * .78, endScale: .04,
-      })
-    }
-
-    // Gunpowder smoke puffs + subtle muzzle sparks
-    if (weapon === 'shotgun') {
-      for (let i = 0; i < 3; i++) {
-        spawnSmoke(mx + dx * i * .1, my + (Math.random() - .4) * .08, mz + dz * i * .1, dx * (.9 + i * .35) + (Math.random() - .5) * .45, .28 + i * .08, dz * (.9 + i * .35) + (Math.random() - .5) * .45, .18, .62, .38 + i * .06, 'gun')
+    const center = pellets[Math.floor(pellets.length / 2)]
+    const ahead = center ? (center.endX - mx) * dx + (center.endZ - mz) * dz : 0
+    if (playerShot && center) {
+      // Align with the actual projected path instead of the recoiling prop.
+      if (ahead > .08) _vDir.set(center.endX - mx, RAID_SHOT_HEIGHT - my, center.endZ - mz).normalize()
+      const u = Math.SQRT1_2 * (_vDir.x - _vDir.z)
+      const v = Math.SQRT1_2 * _vDir.y - .5 * (_vDir.x + _vDir.z)
+      const screenAngle = Math.atan2(v, u)
+      const length = Math.min(profile.flashScale, Math.max(.36, ahead)) * (reducedMotion.matches ? .6 : 1)
+      const width = length * Math.hypot(u, v)
+      muzzleSprite(cold ? frostJet : jet, screenAngle, width, profile.flashAspect, flashLife, length * .47, -.16 * length / flashLife)
+      if (!reducedMotion.matches && ahead > 1.3) {
+        muzzleSprite(cold ? frostShock : shock, screenAngle, length * .32, weapon === 'shotgun' ? 2.9 : 2.2,
+          flashLife * 1.34, length * .39, length * 2.1)
       }
-      spawnSparks(mx, my, mz, 3, mSparkGold, 2.4, dx, dz, .7)
+      flare(mx + dx * .23, my, mz + dz * .23, cold ? frozen : hot, length * .82, flashLife)
+      spawnRing(mx, .06, mz, cold ? iceSpill : amberSpill, profile.flashScale * 1.54, .13, .21)
+      streaks.spray(mx, my, mz, weapon === 'shotgun' ? 11 : 6, cold ? 5 : 4, cold ? 'ice' : 'gold', dx, dz)
     } else {
-      spawnSmoke(mx, my, mz, dx * .7, .22, dz * .7, .14, .42, .28, 'gun')
+      const flash = acquireMesh(gFlashCone, mMuzzleOrange)
+      const size = profile.flashScale * .4
+      flash.position.copyFrom(_vMuzzle).addScaledVector(_vDir, .11 * size)
+      flash.useQuaternion = true
+      Model.rotateBetween(_vUp, _vDir, flash.orientation)
+      addParticle({
+        node: flash, poolKeyGeom: gFlashCone, poolKeyMat: mMuzzleOrange, vx: dx * .8, vy: 0, vz: dz * .8, life: flashLife, maxLife: flashLife,
+        gravity: 0, drag: 0, bounce: false, spinX: 0, spinY: 0, spinZ: 0,
+        startScale: size, endScale: .14,
+      })
+      flare(mx, my, mz, hot, size * .65, flashLife)
     }
+
+    // A short plume unfurls past the flash. Keep the sight line open when firing rapidly.
+    const puffs = !playerShot || reducedMotion.matches ? 1 : weapon === 'shotgun' ? 3 : 2
+    for (let i = 0; i < puffs; i++) {
+      const speed = 1.3 + .88 * i, spread = (Math.random() - .5) * 1.35
+      spawnSmoke(mx + dx * .19 * i, my, mz + dz * .19 * i,
+        dx * speed - dz * spread, .76 - .23 * i, dz * speed + dx * spread,
+        .18, .74 + i * .18, .32 + i * .055, 'gun')
+    }
+    if (weapon === 'shotgun') spawnSparks(mx, my, mz, 3, mSparkGold, 2.4, dx, dz, .7)
 
     // Bouncing brass shell / red 12G shotgun hull — scaled by caliber!
     const shellMat = weapon === 'shotgun' ? palette.crimson : weapon === 'rifle' ? palette.gold : palette.brass
     const shell = acquireMesh(gShell, shellMat)
-    const shellScale = weapon === 'pistol' ? .76 : weapon === 'rifle' ? 1.14 : 1.04
+    const shellScale = weapon === 'pistol' ? 1.12 : weapon === 'rifle' ? 1.6 : 1.45
     if (gun) gun.matrixWorld.getTranslation(shell.position)
     else shell.position.set(x + dx * .2, my - .05, z + dz * .2)
     shell.rotation.set(0, 0, Math.PI / 2)
@@ -679,26 +694,30 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
       spinX: 12, spinY: 8, spinZ: 14, startScale: shellScale, endScale: shellScale * .92,
     })
 
-    // Crisp kinetic bullet streaks + obstacle ricochet sparks
-    const tracerMat = source === 'player'
-      ? (weapon === 'pistol' ? mTracerPistol : weapon === 'rifle' ? mTracerRifle : mTracerPlayer)
-      : source === 'ally' ? mTracerAlly : mTracerEnemy
-    const width = profile.tracerWidth * (playerShot ? 1.4 : .65)
-    const maxStreak = weapon === 'rifle' ? 2.6 : weapon === 'shotgun' ? 1.35 : 1.85
     for (const pellet of pellets) {
       if ((pellet.endX - mx) * dx + (pellet.endZ - mz) * dz > 0) {
-        spawnTracer(mx, my, mz, pellet.endX, RAID_SHOT_HEIGHT, pellet.endZ, tracerMat, maxStreak, width)
+        if (playerShot) {
+          streaks.trace(mx, my, mz, pellet.endX, RAID_SHOT_HEIGHT, pellet.endZ, profile.hue, profile.tracerWidth, profile.tracerLife)
+        } else {
+          spawnTracer(mx, my, mz, pellet.endX, RAID_SHOT_HEIGHT, pellet.endZ, source === 'ally' ? mTracerAlly : mTracerEnemy)
+        }
       }
       if (pellet.hitKind === 'obstacle' || pellet.hitKind === 'barrel') {
-        spawnImpact(pellet.endX, pellet.endZ, angle, pellet.hitKind)
+        const impactAngle = Math.atan2(pellet.endZ - z, pellet.endX - x)
+        spawnImpact(pellet.endX, pellet.endZ, impactAngle, pellet.hitKind, playerShot ? weapon : undefined)
       }
     }
 
     muzzleLightLife = flashLife
     muzzleLight.cullingMask = Layer.Everything
-    const brightness = (playerShot ? 1.48 + profile.kick : 1) * (reducedMotion.matches ? .45 : 1)
-    muzzleLight.color.set(1.85 * brightness, brightness, .38 * brightness, 1)
-    _vLight.set(mx, my + .15, mz)
+    // Light the space ahead of the character, keeping the face readable
+    // when aiming back towards the camera or standing against a wall.
+    const lightOffset = playerShot ? Model.clamp(ahead, 0, .86) : 0
+    const brightness = (playerShot ? 1 + profile.kick * .65 + lightOffset : 1) * (reducedMotion.matches ? .45 : 1)
+    if (cold) muzzleLight.color.set(.28, 1.33, 2.2, 1)
+    else muzzleLight.color.set(1.98, .95, .26, 1)
+    muzzleLight.color.scale(brightness)
+    _vLight.set(mx + dx * lightOffset, my + .05, mz + dz * lightOffset)
     muzzleLight.entity.transform.position = _vLight
   }
 
@@ -777,19 +796,22 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
     }
   }
 
-  function spawnHit(x: number, z: number, dirX: number, dirZ: number, crit: boolean, killed: boolean, target: Extract<RaidEvent, { type: 'hit' }>['target']) {
+  function spawnHit(x: number, z: number, dirX: number, dirZ: number, crit: boolean, killed: boolean, target: Extract<RaidEvent, { type: 'hit' }>['target'], weapon?: keyof typeof GUNFIRE) {
     const enemy = target === 'enemy'
-    const size = killed ? 3.65 : crit ? 3 : 2.36
-    flare(x, RAID_SHOT_HEIGHT, z, hot, size, .24)
-    flare(x, RAID_SHOT_HEIGHT, z, glint, size * .57, .14)
-    spawnRing(x, .065, z, amberSpill, size * 1.08, .12, .23)
-    illuminate(x, z, .15, false, crit || killed ? .95 : .55)
+    const cold = weapon === 'rifle'
+    const size = killed ? 3.65 : crit ? 3 : weapon ? 1.96 : 2.36
+    flare(x, RAID_SHOT_HEIGHT, z, cold ? frozen : hot, size, .21)
+    flare(x, RAID_SHOT_HEIGHT, z, glint, size * .53, .13)
+    spawnRing(x, .065, z, cold ? iceSpill : amberSpill, size * 1.08, .12, .23)
+    const offset = weapon ? .55 : 0
+    illuminate(x + offset, z + offset, .15, cold, crit || killed ? .95 : .55)
     // Start just outside the silhouette so sparks are readable on a large beast.
-    streaks.spray(x + .72, 1.92, z + .72, killed ? 32 : crit ? 24 : 18,
-      killed ? 11 : crit ? 10 : 8.5, enemy ? 'gold' : 'ember', dirX * .48, dirZ * .48)
-    const mat = !enemy ? mSparkRed : crit ? mSparkCrit : mSparkGold
+    const bias = weapon ? .84 : .48
+    streaks.spray(x + .72, 1.92, z + .72, killed ? 32 : crit ? 24 : weapon ? 12 : 18,
+      killed ? 11 : crit ? 10 : 8.5, cold ? 'ice' : enemy ? 'gold' : 'ember', dirX * bias, dirZ * bias)
+    const mat = !enemy ? mSparkRed : crit ? mSparkCrit : cold ? mSparkIce : mSparkGold
     spawnSparks(x, .78, z, killed ? 9 : 5, mat, killed ? 5.8 : 4, dirX, dirZ, .48)
-    if (crit || killed) spawnRing(x, .08, z, enemy ? mRingAmber : mRingRed, .38, killed ? 2.6 : 1.83, .28)
+    if (crit || killed) spawnRing(x, .08, z, cold ? mRingCyan : enemy ? mRingAmber : mRingRed, .38, killed ? 2.6 : 1.83, .28)
     if (killed) {
       debris(x, z, 5, 'scrap')
       spawnSmoke(x, .5, z, 0, .82, 0, .45, 1.45, .53)
@@ -1225,7 +1247,7 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
     }
   }
 
-  function update(dt: number, elapsed: number, state: RaidState) {
+  function update(dt: number, elapsed: number, state: RaidState, playerShot: Extract<RaidEvent, { type: 'shot' }> | undefined, gun: Model.Group | null) {
     if (muzzleLightLife > 0) {
       const remaining = Math.max(0, muzzleLightLife - dt)
       muzzleLight.color.scale(remaining / muzzleLightLife)
@@ -1243,7 +1265,6 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
     updateTreasure(dt, elapsed, state)
     updateAimAndCompass(state, elapsed)
     updateTelegraphsAndProjectiles(state, elapsed)
-    streaks.update(dt, reducedMotion.matches)
 
     // Update particles
     for (let i = particles.length - 1; i >= 0; i--) {
@@ -1278,7 +1299,8 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
         p.node.scale.x = scale
         p.node.scale.z = scale
       } else {
-        p.node.scale.fill(Math.max(.02, scale))
+        const size = Math.max(.02, scale)
+        p.node.scale.set(size, size * (p.aspect ?? 1), size)
       }
     }
 
@@ -1305,6 +1327,10 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
         orb.node.position.set(orb.node.position.x + dx / dist * pull * dt, orb.node.position.y + dy / dist * pull * dt, orb.node.position.z + dz / dist * pull * dt)
       }
     }
+    // Sample the posed muzzle after aging the previous frame. The jet and its
+    // instanced trails must appear together even when a frame takes 100ms.
+    if (playerShot) spawnShot(playerShot, 'player', gun)
+    streaks.update(dt, reducedMotion.matches)
   }
 
   function dispose() {

@@ -1,5 +1,5 @@
 import * as Model from './model'
-import { ShadowResolution, ShadowType, Texture2D, TextureFilterMode, TextureFormat, TextureWrapMode } from '@galacean/engine-core'
+import { BloomDownScaleMode, BloomEffect, PostProcess, ShadowResolution, ShadowType, Texture2D, TextureFilterMode, TextureFormat, TextureWrapMode } from '@galacean/engine-core'
 import { createViewport } from './galacean/viewport'
 import { Restore } from './galacean/meshes'
 import { OrthoView, Picker } from './view'
@@ -18,6 +18,8 @@ import {
 } from './raidAnimation'
 import { createRaidVfx } from './raidVfx'
 import { addRaidLighting, paintRaidDetails } from './raidEnvironment'
+import { paintDistricts, surfaceWear, weatherSurface } from './raidSurface'
+import { installMachinery } from './raidMachinery'
 import { GUNFIRE, sampleGunRecoil } from './raidGunfire'
 import { createRaidAudio } from '../game/raidAudio'
 import { isFirearm } from '../game/firearms'
@@ -79,8 +81,8 @@ interface Options {
   feedback: (event: RaidFeedbackEvent) => void
 }
 
-function raidGroundTexture(state: RaidState) {
-  const size = 1024
+function raidGroundTexture(state: RaidState, wear: HTMLCanvasElement) {
+  const size = 1536
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = size
   const ctx = canvas.getContext('2d')!
@@ -222,7 +224,9 @@ function raidGroundTexture(state: RaidState) {
     ctx.strokeRect(x0, y0, dw, dd)
   }
 
+  paintDistricts(ctx, state, scale, random)
   paintRaidDetails(ctx, state, scale, random)
+  weatherSurface(ctx, wear, false)
 
   // Fine surface snow/concrete grain across entire map
   for (let i = 0; i < 9000; i++) {
@@ -284,13 +288,21 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 
   renderer.scene.castShadows = options.quality === 'high'
+  renderer.camera.enablePostProcess = true
+  const post = renderer.scene.createRootEntity('raid-post').addComponent(PostProcess)
+  post.isGlobal = true
+  const bloom = post.addEffect(BloomEffect)
+  bloom.downScale.value = options.quality === 'high' ? BloomDownScaleMode.Half : BloomDownScaleMode.Quarter
+  bloom.threshold.value = .56
+  bloom.intensity.value = .53
+  bloom.scatter.value = .62
   renderer.camera.msaaSamples = options.quality === 'high' ? 2 : 1
   renderer.scene.shadowResolution = ShadowResolution.Medium
   renderer.scene.shadowDistance = 56
-  new Model.Tint('#122230').toLinear(renderer.scene.background.solidColor)
-  renderer.hemisphere(new Model.Tint('#9fd1ea'), new Model.Tint('#3d5669'), .89)
+  new Model.Tint('#061118').toLinear(renderer.scene.background.solidColor)
+  renderer.hemisphere(new Model.Tint('#91dbeb'), new Model.Tint('#c47e5a'), .64)
   renderer.scene.shaderData.setFloat('scene_Exposure', 1.1)
-  const sun = renderer.sunlight(new Model.Vector3(-14, 20, 18), new Model.Vector3(10, 0, 10), new Model.Tint('#b5dcff'), 1.8)
+  const sun = renderer.sunlight(new Model.Vector3(-18, 25, 11), new Model.Vector3(10, 0, 10), new Model.Tint('#b2e6ed'), 2.1)
   sun.shadowType = options.quality === 'high' ? ShadowType.SoftLow : ShadowType.None
 
   // Dynamic world-space Fog of War texture (R = live visibility, G = explored memory).
@@ -384,15 +396,17 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
   extractionLight.entity.transform.position = new Model.Vector3(EXTRACTION_POINT.x - .85, 1.6, EXTRACTION_POINT.z)
 
   const playerLight = renderer.pointLight()
-  playerLight.distance = 4.6
-  playerLight.color.set(2, 1.6, 1.26, 1)
+  playerLight.distance = 4.2
+  playerLight.color.set(2.3, 1.82, 1.24, 1)
 
   // Ground slab (exact 1:1 UV match to [0, RAID_WORLD_SIZE]) + dark outer skirt + obstacles + arena perimeter framing
-  const groundTexture = raidGroundTexture(state)
-  const floorLights = addRaidLighting(staticRoot, state, palette)
+  const wear = surfaceWear()
+  const groundTexture = raidGroundTexture(state, wear)
+  const machinery = installMachinery(staticRoot, dynamicRoot, state, palette)
+  const floorLights = addRaidLighting(staticRoot, state, palette, machinery.lamps, wear)
   const groundMaterial = new Model.Surface({
-    color: '#9fb4bf', map: groundTexture, bumpMap: groundTexture, bumpScale: .002, roughness: .48,
-    emissiveMap: floorLights, emissive: '#ffffff', emissiveIntensity: 1.24,
+    color: '#939aa3', map: groundTexture, bumpMap: groundTexture, bumpScale: .004, roughness: .405,
+    emissiveMap: floorLights, emissive: '#ffffff', emissiveIntensity: 1.48,
   })
   const center = RAID_WORLD_SIZE / 2
   box(staticRoot, state.location.palette.ground, center, -.18, center, RAID_WORLD_SIZE, .36, RAID_WORLD_SIZE, groundMaterial)
@@ -944,6 +958,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
     elapsed += visualDt
     updateCamera(dt)
     coverCenter.set(state.player.x, state.player.z)
+    machinery.update(reducedMotion.matches ? 0 : elapsed)
     playerLight.entity.transform.position.set(state.player.x + .62, 2.42, state.player.z + .62)
 
     // Update Player
@@ -1370,6 +1385,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
       palette.dispose()
       groundMaterial.dispose()
       groundTexture.dispose()
+      machinery.dispose()
       floorLights.dispose()
       worldUI.remove()
       sceneHost.remove()

@@ -60,15 +60,20 @@ vec3 applyRaidFog(vec3 color, vec3 worldPos) {
   // Unexplored blizzard shroud blending into the deep arctic backdrop (#122230 linear).
   float mistPattern = .5 + .5 * swirl;
   vec3 shroudColor = vec3(.007, .017, .030) + vec3(.007, .014, .023) * mistPattern;
-  float heightVeil = clamp(worldPos.y * .14, 0., .32);
-  vec3 hiddenColor = mix(color * .04, shroudColor, clamp(.91 + heightVeil, 0., .98));
+  // Keep only architectural silhouettes and distant lamps in the snow.
+  // Actors, supplies and opponents still use the simulation's visibility mask.
+  vec3 hiddenColor = shroudColor * .29;
+  #ifdef CW_RAID_COVER
+    hiddenColor += mix(vec3(luma), color, .7) * vec3(.15, .20, .24);
+    v = max(v, smoothstep(.4, 1.8, worldPos.y) * .24);
+  #endif
 
   // Fade outer arena skirt smoothly into the dark arctic horizon.
   vec2 outside = max(vec2(0.), max(-worldPos.xz, worldPos.xz - vec2(scene_RaidFogSize)));
-  float outsideFade = smoothstep(1.2, 4.2, length(outside));
+  float outsideFade = smoothstep(2.4, 6., length(outside));
 
   vec3 fogged = mix(hiddenColor, memoryColor, smoothstep(0., 1., e));
   vec3 result = mix(fogged, color, smoothstep(0., 1., v));
-  return mix(result, vec3(.006, .016, .030), outsideFade);
+  return mix(result, vec3(.002, .005, .009), outsideFade);
 }
 #endif

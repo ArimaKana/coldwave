@@ -1,12 +1,15 @@
 import { EXTRACTION_POINT, RAID_WORLD_SIZE, type RaidState } from '../game/raid'
 import * as Model from './model'
 import type { RaidPalette } from './raidModels'
+import { weatherSurface } from './raidSurface'
+import type { installMachinery } from './raidMachinery'
 
 // The camera looks down the X/Z diagonal. Bake the fixed light pools and broken
 // reflections once, leaving the point lights for moving actors and flashes.
-export function addRaidLighting(root: Model.Group, state: RaidState, palette: RaidPalette) {
+export function addRaidLighting(root: Model.Group, state: RaidState, palette: RaidPalette,
+  lamps: ReturnType<typeof installMachinery>['lamps'], wear: HTMLCanvasElement) {
   const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = 768
+  canvas.width = canvas.height = 1152
   const ctx = canvas.getContext('2d')!
   const scale = canvas.width / RAID_WORLD_SIZE
   ctx.fillStyle = '#000'
@@ -26,33 +29,49 @@ export function addRaidLighting(root: Model.Group, state: RaidState, palette: Ra
   haloCtx.fillRect(0, 0, 64, 64)
   const haloMap = Model.canvasTexture(haloCanvas)
   const quad = Model.plane(1, 1)
-  const warm = '#ffad57', cool = '#6edcff'
+  const warm = '#ff802d', cool = '#44cfd8'
   function fixture(x: number, y: number, z: number, color: string, radius: number) {
     const halo = new Model.Mesh(quad, palette.unlit(color, {
-      color, map: haloMap, transparent: true, opacity: .65, depthWrite: false, additive: true, fog: true,
+      color, map: haloMap, transparent: true, opacity: .88, depthWrite: false, additive: true, fog: true,
     }))
     halo.position.set(x, y, z)
     halo.rotation.y = Math.PI / 4
-    halo.scale.fill(radius * .59)
+    halo.scale.fill(radius * 1.06)
+    halo.castShadow = false
     root.add(halo)
 
     ctx.save()
     ctx.translate(x, z)
     ctx.rotate(Math.PI / 4)
     const pool = ctx.createRadialGradient(0, 0, 0, 0, 0, radius)
-    pool.addColorStop(0, color + 'b0')
-    pool.addColorStop(.46, color + '54')
+    pool.addColorStop(0, color + 'cf')
+    pool.addColorStop(.46, color + '64')
     pool.addColorStop(1, color + '00')
     ctx.fillStyle = pool
     ctx.fillRect(-radius, -radius, 2 * radius, 2 * radius)
-    ctx.fillStyle = color
-    for (let i = 0; i < 28; i++) {
-      const t = i / 28
-      ctx.globalAlpha = .36 * (1 - t)
-      const width = .35 + Math.sin(i * 7.8 + x) * .19
-      ctx.fillRect(t * radius * .92, Math.sin(i * 4 + z) * .13 - width / 2, .052, width)
+    // The reflected point lies one fixture height towards this 45° camera.
+    const length = .7 + y * 1.36
+    for (let i = 0; i < 68; i++) {
+      const t = i / 68
+      const spec = Math.max(0, 1 - Math.abs(t * length - y) / (y * .56 + .15))
+      ctx.globalAlpha = (.28 + spec * .7) * (.63 + .37 * Math.sin(i * 17 + z))
+      const width = .5 + Math.sin(i * 7.8 + x) * .24
+      const offset = Math.sin(i * 1.2 + z) * .088 + Math.cos(i * 6 + x) * .125
+      ctx.fillStyle = color
+      ctx.fillRect(t * length, offset - width / 2, length / 60, width)
+      ctx.fillStyle = color === warm ? '#ffce7c' : '#b2ffff'
+      ctx.globalAlpha *= spec * .78
+      ctx.fillRect(t * length, offset - width * .22, .038, width * .44)
     }
     ctx.restore()
+  }
+  for (const lamp of lamps) fixture(lamp.x, lamp.y, lamp.z, lamp.cool ? cool : warm, lamp.radius)
+  for (const c of state.containers) {
+    if (c.rare) fixture(c.x, .64, c.z, warm, 2.25)
+  }
+  for (const sign of [-1, 1]) {
+    fixture(.35, 2.8, EXTRACTION_POINT.z + sign * 4, warm, 4.55)
+    fixture(2.5, .36, EXTRACTION_POINT.z + sign * 1.62, cool, 2.25)
   }
   for (const obstacle of state.obstacles) {
     if (obstacle.kind === 'lamp') fixture(obstacle.x + .78, obstacle.h + .08, obstacle.z, warm, 4.2)
@@ -84,6 +103,8 @@ export function addRaidLighting(root: Model.Group, state: RaidState, palette: Ra
       fixture(x + (door.horizontal ? 0 : depth * .6), 1.42, z + (door.horizontal ? depth * .6 : 0), warm, 2.85)
     }
   }
+  ctx.resetTransform()
+  weatherSurface(ctx, wear, true)
   return Model.canvasTexture(canvas)
 }
 
@@ -94,6 +115,16 @@ export function paintRaidDetails(ctx: CanvasRenderingContext2D, state: RaidState
   ctx.fillStyle = '#0d2035'
   for (const o of state.obstacles) {
     if (o.h < .3 || o.kind === 'tree' || o.kind === 'lamp') continue
+    // Directional shadows remain legible on the low graphics preset.
+    ctx.globalAlpha = .44
+    const l = o.x - o.w * .5, r = o.x + o.w * .5, t = o.z - o.d * .5, b = o.z + o.d * .5
+    ctx.beginPath()
+    ctx.moveTo(l, b)
+    ctx.lineTo(r, t)
+    ctx.lineTo(r + o.h * .82, t + o.h * .18)
+    ctx.lineTo(r + o.h * .82, b + o.h * .18)
+    ctx.lineTo(l + o.h * .82, b + o.h * .18)
+    ctx.fill()
     for (let i = 1; i <= 6; i++) {
       const r = .012 * i * i
       ctx.globalAlpha = .12 - i * .014

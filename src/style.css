@@ -232,6 +232,27 @@ button, strong { font-variant-numeric: tabular-nums; }
   .resource-capsule button { padding-inline: 2px; }
   .capsule-divider { margin: 0 2px; }
 }
+/* The host menu (88 × 32px, 18px from the edge) sits in the middle of the top inset.
+   Share its row and leave the rest of that strip to the scene. */
+@media (orientation: landscape) {
+  .host-menu .hud-top {
+    --bar-height: 32px;
+    --bar-gap: clamp(6px, 1vw, 12px);
+    top: calc(var(--safe-top) / 2 - 17px);
+    left: max(10px, var(--safe-left)); right: calc(var(--safe-right) + 116px);
+    padding: 0 var(--bar-gap); border: 1px solid var(--line); border-radius: 17px;
+  }
+  /* In a tight row the cold-wave day wraps out of view before any counter has to scroll. */
+  .host-menu .command-panel { flex-shrink: 1000; }
+  .host-menu .day-capsule, .host-menu .day-capsule > div:last-child { min-width: min-content; }
+  .host-menu .day-capsule > div:last-child { flex-wrap: wrap; height: var(--bar-height); line-height: var(--bar-height); row-gap: 0; overflow: hidden; }
+  .host-menu .resource-capsule { flex: 1 1 auto; }
+  .host-menu :is(.surface-top-banner, .build-placement, .toast-stack) { top: calc(var(--safe-top) + 4px); }
+  .host-menu .surface-top-banner { left: max(10px, var(--safe-left)); }
+}
+@media (orientation: landscape) and (max-width: 600px) {
+  .host-menu .day-capsule strong span { display: none; }
+}
 @media (orientation: landscape) and (max-height: 550px) {
   .scene-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
   .scene-actions { grid-column: 2; grid-row: 1; }

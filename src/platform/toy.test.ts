@@ -149,6 +149,16 @@ describe('landscape gameplay', () => {
     expect(requiresLandscape(undefined, 1024, 768)).toBe(false)
   })
 
+  it('only treats a top inset taller than the floating menu as a host menu strip', async () => {
+    const { hasHostMenu } = await import('./toy')
+    const phone = (top: number) => ({ deviceType: 'phone' as const, safeArea: { top, right: 0, bottom: 0, left: 37 } })
+    expect(hasHostMenu(phone(54))).toBe(true)
+    expect(hasHostMenu(phone(0))).toBe(false)
+    expect(hasHostMenu(phone(24))).toBe(false)
+    expect(hasHostMenu({ deviceType: 'phone' })).toBe(false)
+    expect(hasHostMenu({ ...phone(54), deviceType: 'desktop' })).toBe(false)
+  })
+
   it('requests immersive landscape and ignores a stale read after a newer host event', async () => {
     let notify!: (state: { deviceType: 'phone'; orientation: 'landscape' }) => void
     let resolve!: (state: { deviceType: 'phone'; orientation: 'portrait' }) => void

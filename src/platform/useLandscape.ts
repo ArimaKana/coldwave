@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
-import { mobileDevice, observeToyContainer, requestLandscape, requiresLandscape, type ToyContainerState } from './toy'
+import { hasHostMenu, mobileDevice, observeToyContainer, requestLandscape, requiresLandscape, type ToyContainerState } from './toy'
 
 export function useLandscape() {
   const container = shallowRef<ToyContainerState>()
@@ -7,6 +7,7 @@ export function useLandscape() {
   const viewport = shallowRef(size())
   const mobile = computed(() => mobileDevice(container.value))
   const blocked = computed(() => requiresLandscape(container.value, viewport.value.width, viewport.value.height))
+  const hostMenu = computed(() => hasHostMenu(container.value))
   const insets = computed(() => {
     const area = container.value?.safeArea
     if (!mobile.value || !area) return
@@ -53,5 +54,5 @@ export function useLandscape() {
     window.removeEventListener('resize', resize)
     window.screen?.orientation?.removeEventListener('change', resize)
   })
-  return { mobile, blocked, insets, switching, manual, rotate }
+  return { mobile, blocked, hostMenu, insets, switching, manual, rotate }
 }

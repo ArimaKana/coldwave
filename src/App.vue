@@ -126,7 +126,7 @@ const hover = ref<Position | null>(null)
 const hoverValid = ref(false)
 const placementPhase = ref<PlacementPhase>('none')
 const touchInput = ref(window.matchMedia('(pointer: coarse)').matches)
-const { mobile, blocked: portraitBlocked, insets, switching, manual, rotate } = useLandscape()
+const { mobile, blocked: portraitBlocked, hostMenu, insets, switching, manual, rotate } = useLandscape()
 const touchPlacing = computed(() => !!selection.value && (touchInput.value || placementPhase.value !== 'none'))
 const soundOn = ref(false)
 const audio = createAudio()
@@ -1011,7 +1011,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ winter: cold }" :style="insets" :inert="portraitBlocked || undefined" @contextmenu="preventGameContextMenu">
+  <div class="app-shell" :class="{ winter: cold, 'host-menu': hostMenu }" :style="insets" :inert="portraitBlocked || undefined" @contextmenu="preventGameContextMenu">
     <main class="game-layout" :class="{ 'build-mode': buildOpen, 'decoration-mode': decorating }" :inert="modalOpen || tutorialOpen || !!activeRaid || undefined" @pointerdown.capture="touchInput = $event.pointerType === 'touch'">
       <section class="world-view" aria-label="避难所场景">
         <ShelterScene v-if="!waitingForQuality && !checkingSave" :key="sceneVersion" ref="sceneRef"

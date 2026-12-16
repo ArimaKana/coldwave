@@ -111,6 +111,15 @@ export function requiresLandscape(state: ToyContainerState | undefined, width: n
   return !!viewport && viewport.width > 0 && viewport.width <= viewport.height
 }
 
+// The Bilibili app floats its 32px share/close menu at the top right and reports
+// the whole strip behind it as the top inset. A landscape notch or status bar is
+// always shorter than that menu.
+const HOST_MENU_HEIGHT = 32
+
+export function hasHostMenu(state: ToyContainerState | undefined) {
+  return mobileDevice(state) && (state?.safeArea?.top ?? 0) > HOST_MENU_HEIGHT
+}
+
 export async function requestLandscape() {
   const sdk = window.toy ?? await getHostedToySdk().catch(() => undefined)
   if (sdk?.setContainerMode) {

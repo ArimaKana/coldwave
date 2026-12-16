@@ -25,7 +25,7 @@ npm run build
 npm run preview
 ```
 
-安装命令行工具 `zip` 后，运行 `npm run package:web` 即可生成 `release/coldwave-<版本>.zip`，版本号取自 `package.json`。压缩包根目录包含 `index.html` 和许可文件，资源使用相对路径，可上传到 Toy 等子路径。Git 会忽略整个 `release/` 目录。
+运行 `npm run package:web` 即可生成 `release/coldwave-<版本>.zip`，版本号取自 `package.json`。压缩包根目录包含 `index.html` 和许可文件，资源使用相对路径，可上传到 Toy 等子路径。Git 会忽略整个 `release/` 目录。
 
 局域网访问：运行 `npm run dev:lan`，然后在同一局域网的设备上打开 `http://<本机局域网 IP>:5174`。该命令监听所有 IPv4 网卡；若 5174 端口被占用，会报错而不会自动切换端口。
 

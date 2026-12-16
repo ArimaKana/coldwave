@@ -71,7 +71,7 @@ function heightNormals(source: TextureSource, scale: number) {
 
 export function materialVariant(node: Mesh) {
   const s = node.material
-  return [s.id, node instanceof Instances, node instanceof Instances && !!node.colors, !!s.spec.vertexColors].join('/')
+  return [s.id, node instanceof Instances, node instanceof Instances && !!node.colors, !!s.spec.vertexColors, !!node.userData.raidCover].join('/')
 }
 
 export class MaterialLibrary {
@@ -113,7 +113,7 @@ export class MaterialLibrary {
   create(node: Mesh) {
     const s = node.material, spec = s.spec, releases: (() => void)[] = []
     const effect = spec.effect
-    const custom = !!effect || (s instanceof Unlit && (node instanceof Instances || spec.vertexColors || spec.fog !== undefined))
+    const custom = !!effect || (s instanceof Unlit && (node instanceof Instances || spec.vertexColors || spec.fog !== undefined || node.userData.raidCover))
     const material = custom ? new BaseMaterial(this.engine, modelShader()) : s instanceof Unlit ? new UnlitMaterial(this.engine) : new PBRMaterial(this.engine)
     if (material instanceof PBRMaterial) material.shader = pbrShader(node instanceof Instances)
     material.name = s.name
@@ -126,6 +126,7 @@ export class MaterialLibrary {
       if (node.colors) data.enableMacro('CW_INSTANCE_COLOR')
     }
     if (spec.vertexColors) data.enableMacro('CW_VERTEX_COLOR')
+    if (node.userData.raidCover) data.enableMacro('CW_RAID_COVER')
     if (spec.fog === false) data.enableMacro('CW_NO_FOG')
     if (custom) {
       if (effect) data.enableMacro('CW_' + effect.toUpperCase())

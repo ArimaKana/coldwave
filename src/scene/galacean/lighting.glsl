@@ -22,8 +22,25 @@ vec3 filmic(vec3 color) {
 uniform sampler2D scene_RaidFogTexture;
 uniform float scene_RaidFogSize;
 uniform float scene_RaidFogTime;
+#ifdef CW_RAID_COVER
+uniform vec2 scene_RaidPlayer;
+#endif
 
 vec3 applyRaidFog(vec3 color, vec3 worldPos) {
+  #ifdef CW_RAID_COVER
+    // Orthographic raid camera looks down the (1, sqrt(2), 1) diagonal.
+    // Clip only foreground scenery. Dither the rim in screen pixels so the
+    // opaque depth buffer, enemy visibility and shadow pass stay independent.
+    vec2 offset = worldPos.xz - scene_RaidPlayer;
+    float front = (offset.x + offset.y) * .707107;
+    if (front > 0. && worldPos.y > .08) {
+      vec2 planar = vec2(offset.x - offset.y, worldPos.y - .72 - front) * .707107;
+      float cut = 1. - smoothstep(.85, 3.65, dot(planar, planar));
+      cut *= smoothstep(0., .75, front) * smoothstep(.08, .46, worldPos.y);
+      float stipple = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711, .00584))));
+      if (cut > stipple) discard;
+    }
+  #endif
   vec2 uv = clamp(worldPos.xz / scene_RaidFogSize, vec2(0.), vec2(1.));
   vec4 fog = texture2D(scene_RaidFogTexture, uv);
   float vis = fog.r;

@@ -376,6 +376,8 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
   renderer.scene.shaderData.setTexture('scene_RaidFogTexture', fogTexture)
   renderer.scene.shaderData.setFloat('scene_RaidFogSize', RAID_WORLD_SIZE)
   renderer.scene.shaderData.setFloat('scene_RaidFogTime', 0)
+  const coverCenter = new Model.Vector2(state.player.x, state.player.z)
+  renderer.scene.shaderData.setVector2('scene_RaidPlayer', coverCenter)
 
   const extractionLight = renderer.pointLight()
   extractionLight.distance = 7
@@ -398,6 +400,10 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
   for (let i = 0; i < state.obstacles.length; i++) staticRoot.add(createObstacleModel(state.obstacles[i]!, palette, i))
   staticRoot.add(createArenaPerimeter(state.location, palette, RAID_WORLD_SIZE))
   flattenStaticMeshes(staticRoot)
+  // Mark the merged meshes, not shared materials also used by actors and loot.
+  staticRoot.traverse(node => {
+    if (node instanceof Model.Mesh && node.material !== groundMaterial && !node.material.transparent) node.userData.raidCover = true
+  })
 
   // Keep the flag off the spawn position. The inner scanner contracts while holding.
   const extraction = new Model.Group()
@@ -937,6 +943,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
     }
     elapsed += visualDt
     updateCamera(dt)
+    coverCenter.set(state.player.x, state.player.z)
     playerLight.entity.transform.position.set(state.player.x + .62, 2.42, state.player.z + .62)
 
     // Update Player

@@ -184,29 +184,11 @@ export function installMachinery(root: Model.Group, moving: Model.Group, state: 
       }
       box(at, cool ? ice : amber, 0, h * .73, front + .115, Math.min(2.45, span * .6), .085, .05)
       lamp(0, h * .72, front + .16, cool, 3.3)
-    } else if (['checkout', 'shelf', 'fridge', 'locker', 'generator', 'container', 'cabinet', 'firetruck', 'bed'].includes(kind)) {
-      const cool = kind === 'checkout' || kind === 'fridge' || kind === 'bed' || index % 3 === 0
-      const strip = cool ? ice : amber
-      const front = thick / 2 + .036
-      for (const side of [1, -1]) {
-        box(at, p.darkMetal, 0, h + .025, side * (front - .07), span, .12, .14)
-        box(at, strip, 0, h + .082, side * front, span * .81, .055, .054)
-        for (const end of [1, -1]) box(at, bronze, end * span * .455, h * .5, side * front, .084, h, .066)
-      }
-      box(at, strip, 0, .18, front, span * .75, .055, .068)
-      if (kind === 'checkout') {
-        for (let i = 0; i < 5; i++) box(at, i % 2 ? p.wood : p.sand, -span * .32 + .34 * i, h + .12, .12, .25, .23 + (i % 3) * .1, .28)
-        box(at, p.darkMetal, -span * .36, h + .57, -.4, .074, 1.2, .09)
-        box(at, p.darkMetal, -span * .36, h + 1.06, -.4, .91, .45, .15)
-        for (let k = 0; k < 4; k++) box(at, amber, -span * .36 - .24 + .16 * k, h + 1.06, -.31, .096, .25, .055).rotation.z = -.36
-      }
-      lamp(0, h, front, cool, 3.25)
+    } else if (['checkout', 'shelf', 'fridge', 'locker', 'generator', 'container', 'cabinet', 'firetruck', 'bed', 'gazebo'].includes(kind)) {
+      const cool = kind === 'checkout' || kind === 'fridge' || kind === 'bed' || (kind !== 'gazebo' && index % 3 === 0)
+      lamp(0, h, thick / 2 + .05, cool, 3.25)
     } else if (kind === 'car') {
-      for (const sign of [-1, 1]) {
-        box(at, white, -span * .5, .53, sign * thick * .33, .12, .14, .28)
-        box(at, amber, span * .5, .53, sign * thick * .33, .12, .13, .31)
-      }
-      lamp(-span * .5, .52, 0, false, 3.35)
+      lamp(span * .5, .52, 0, false, 3.35)
     } else continue
     root.add(at)
   }

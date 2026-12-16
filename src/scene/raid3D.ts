@@ -412,7 +412,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
   const center = RAID_WORLD_SIZE / 2
   box(staticRoot, state.location.palette.ground, center, -.18, center, RAID_WORLD_SIZE, .36, RAID_WORLD_SIZE, groundMaterial)
   box(staticRoot, '#182b3a', center, -.42, center, RAID_WORLD_SIZE + 12, .22, RAID_WORLD_SIZE + 12, palette.darkMetal)
-  for (let i = 0; i < state.obstacles.length; i++) staticRoot.add(createObstacleModel(state.obstacles[i]!, palette, i))
+  for (const [i, obstacle] of state.obstacles.entries()) staticRoot.add(createObstacleModel(obstacle, palette, i, state.location.id))
   staticRoot.add(createArenaPerimeter(state.location, palette, RAID_WORLD_SIZE))
   flattenStaticMeshes(staticRoot)
   // Mark the merged meshes, not shared materials also used by actors and loot.

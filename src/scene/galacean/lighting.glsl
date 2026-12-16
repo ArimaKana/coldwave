@@ -35,7 +35,10 @@ vec3 applyRaidFog(vec3 color, vec3 worldPos) {
     float front = (offset.x + offset.y) * .707107;
     if (front > 0. && worldPos.y > .08) {
       vec2 planar = vec2(offset.x - offset.y, worldPos.y - .72 - front) * .707107;
-      float cut = 1. - smoothstep(2.4, 6.8, dot(planar, planar));
+      // Small furnishings need only a silhouette cutout. Keep the wider
+      // opening for roofs that can hide both the player and the warning ring.
+      float radius = mix(.43, 1., smoothstep(1.7, 2.65, worldPos.y));
+      float cut = 1. - smoothstep(2.4, 6.8, dot(planar, planar) / (radius * radius));
       cut *= smoothstep(0., .46, front) * smoothstep(.08, .36, worldPos.y);
       float stipple = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711, .00584))));
       if (cut > stipple) discard;
@@ -64,6 +67,10 @@ vec3 applyRaidFog(vec3 color, vec3 worldPos) {
   // Actors, supplies and opponents still use the simulation's visibility mask.
   vec3 hiddenColor = shroudColor * .29;
   #ifdef CW_RAID_COVER
+    // A car or a full shelf casts its own sight shadow. Carry the visibility
+    // of its near face over the top, only on the static geometry itself.
+    vec2 nearFace = worldPos.xz - offset * min(1., 1.45 / max(.01, length(offset)));
+    v = max(v, texture2D(scene_RaidFogTexture, nearFace / scene_RaidFogSize).r * .94);
     hiddenColor += mix(vec3(luma), color, .7) * vec3(.15, .20, .24);
     v = max(v, smoothstep(.4, 1.8, worldPos.y) * .24);
   #endif

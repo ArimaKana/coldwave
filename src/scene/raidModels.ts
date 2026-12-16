@@ -1,5 +1,6 @@
 import * as Model from './model'
 import { batchStaticMeshes } from './batch'
+import { createRaidProp, propParts } from './raidProps'
 import { roundedBoxGeometry } from './geometry'
 import { createTree } from './models'
 import { getCharacterRig } from './characters'
@@ -263,103 +264,6 @@ function building(obstacle: RaidRect, p: RaidPalette) {
   return root
 }
 
-function crate(obstacle: RaidRect, p: RaidPalette) {
-  const root = new Model.Group(), { w, d, h } = obstacle
-  rounded(root, p.wood, 0, h / 2, 0, w, h, d, .03)
-  for (const side of [-1, 1]) {
-    for (let y = .12; y < h; y += .24) rounded(root, p.wood, 0, y, side * (d / 2 + .018), w * .94, .035, .035, .008)
-    for (const x of [-w * .37, w * .37]) rounded(root, p.darkMetal, x, h / 2, side * (d / 2 + .04), .06, h * .92, .038, .008)
-  }
-  for (const x of [-w * .37, w * .37]) rounded(root, p.darkMetal, x, h + .016, 0, .06, .035, d * .94, .008)
-  rounded(root, p.wood, 0, h * .53, d / 2 + .064, w * .62, .055, .025, .008).rotation.z = -.42
-  return root
-}
-
-function shelf(obstacle: RaidRect, p: RaidPalette, index: number) {
-  const root = new Model.Group(), { w, d, h } = obstacle
-  for (const x of [-w / 2 + .05, w / 2 - .05]) for (const z of [-d / 2 + .05, d / 2 - .05]) rounded(root, p.darkMetal, x, h / 2, z, .075, h, .075, .012)
-  const productColors = ['#b85e4c', '#68937c', '#cfa657', '#6c8dab', '#c47b8c'].map(color => p.surface(color, .6))
-  for (let level = 0; level < 3; level++) {
-    const y = .16 + level * (h - .16) / 2.45
-    rounded(root, p.metal, 0, y, 0, w, .07, d, .015)
-    const count = Math.floor(d * 2.2)
-    for (let item = 0; item < count; item++) {
-      const z = -d / 2 + .22 + item * (d - .38) / Math.max(1, count - 1)
-      const mat = productColors[(item + level * 2 + index) % productColors.length]!
-      if ((item + level) % 3) rounded(root, mat, 0, y + .18, z, w * .56, .28 + (item % 2) * .09, .18, .028)
-      else cylinder(root, mat, 0, y + .19, z, .075, .085, .3, 10)
-      rounded(root, p.cloth, w / 2 + .012, y + .03, z, .015, .065, .15, .003)
-    }
-  }
-  return root
-}
-
-function bed(obstacle: RaidRect, p: RaidPalette) {
-  const root = new Model.Group(), { w, d, h } = obstacle
-  for (const x of [-w * .4, w * .4]) for (const z of [-d * .36, d * .36]) cylinder(root, p.metal, x, .22, z, .035, .035, .44, 8)
-  rounded(root, p.metal, 0, .34, 0, w, .09, d)
-  rounded(root, p.cloth, 0, h * .75, 0, w * .95, h * .4, d * .95, .09)
-  const blanket = p.surface('#7198a8', .92)
-  rounded(root, blanket, 0, h + .04, d * .1, w * .94, .085, d * .64, .04)
-  rounded(root, p.snow, 0, h + .095, -d * .31, w * .65, .14, d * .23, .06)
-  rounded(root, p.metal, 0, .72, -d / 2, w, .75, .06)
-  return root
-}
-
-function firetruck(obstacle: RaidRect, p: RaidPalette) {
-  const root = new Model.Group(), { w, d, h } = obstacle
-  rounded(root, p.crimson, 0, .68, 0, w, .86, d, .09)
-  rounded(root, p.crimson, -w * .25, 1.15, 0, w * .42, .56, d * .94, .07)
-  rounded(root, p.glass, -w * .25, 1.22, d / 2 + .018, w * .31, .3, .035)
-  rounded(root, p.cloth, w * .12, .72, d / 2 + .022, w * .56, .11, .03, .008)
-  for (const x of [-w * .32, w * .32]) for (const z of [-d * .44, d * .44]) {
-    const wheel = cylinder(root, p.rubber, x, .32, z, .25, .25, .18, 14)
-    wheel.rotation.x = Math.PI / 2
-    cylinder(root, p.metal, x, .32, z + Math.sign(z) * .1, .11, .11, .03, 10).rotation.x = Math.PI / 2
-  }
-  for (const z of [-d * .25, d * .25]) bar(root, p.metal, new Model.Vector3(-w * .05, h + .14, z), new Model.Vector3(w * .45, h + .14, z), .038)
-  for (let i = 0; i < 7; i++) rounded(root, p.metal, .14 + i * w * .056, h + .14, 0, .04, .04, d * .55, .008)
-  rounded(root, p.glow('#ff6054', 2.4), -w * .36, h + .22, -d * .16, .2, .12, .22, .03)
-  rounded(root, p.glow('#5eb8ff', 2.2), -w * .36, h + .22, d * .16, .2, .12, .22, .03)
-  rounded(root, p.snow, w * .15, h + .04, 0, w * .45, .08, d * .75, .04)
-  return root
-}
-
-function abandonedCar(obstacle: RaidRect, p: RaidPalette) {
-  const root = new Model.Group(), { w, d } = obstacle
-  const bodyColor = p.surface(obstacle.color ?? '#587484', .45, .32)
-  rounded(root, bodyColor, 0, .48, 0, w * .94, .48, d * .88, .08)
-  rounded(root, bodyColor, -.08 * w, .88, 0, w * .54, .38, d * .8, .08)
-  rounded(root, p.glass, -.08 * w, .88, d * .41, w * .46, .24, .04, .01)
-  rounded(root, p.glass, -.08 * w, .88, -d * .41, w * .46, .24, .04, .01)
-  rounded(root, p.glass, w * .2, .88, 0, .05, .24, d * .7, .01)
-  rounded(root, p.snow, -.08 * w, 1.09, 0, w * .48, .08, d * .74, .04)
-  rounded(root, p.snow, w * .3, .74, 0, w * .26, .06, d * .78, .03)
-  for (const z of [-d * .28, d * .28]) {
-    rounded(root, p.glow('#ffe1a8', 1.5), w * .48, .5, z, .04, .12, .18, .015)
-    rounded(root, p.glow('#e85a50', 1.4), -w * .48, .5, z, .04, .12, .18, .015)
-  }
-  for (const x of [-w * .3, w * .3]) for (const z of [-d * .44, d * .44]) {
-    const wheel = cylinder(root, p.rubber, x, .22, z, .22, .22, .14, 14)
-    wheel.rotation.x = Math.PI / 2
-    cylinder(root, p.metal, x, .22, z + Math.sign(z) * .075, .1, .1, .025, 10).rotation.x = Math.PI / 2
-  }
-  return root
-}
-
-function jerseyBarrier(obstacle: RaidRect, p: RaidPalette) {
-  const root = new Model.Group(), { w, d, h } = obstacle
-  rounded(root, p.concrete, 0, .18, 0, w, .36, d, .04)
-  rounded(root, p.concrete, 0, h * .56, 0, w * .96, h * .68, d * .62, .05)
-  const count = Math.max(3, Math.floor(w / .42))
-  for (let i = 0; i < count; i++) {
-    const x = -w * .44 + (i + .5) * (w * .88) / count
-    rounded(root, i % 2 === 0 ? p.hazard : p.rubber, x, h * .76, d * .32, (w * .86) / count, .14, .035, .006)
-    rounded(root, i % 2 === 0 ? p.hazard : p.rubber, x, h * .76, -d * .32, (w * .86) / count, .14, .035, .006)
-  }
-  rounded(root, p.snow, 0, h * .95, 0, w * .9, .08, d * .5, .04)
-  return root
-}
 
 function sandbagWall(obstacle: RaidRect, p: RaidPalette) {
   const root = new Model.Group(), { w, d, h } = obstacle
@@ -407,12 +311,6 @@ function streetLamp(obstacle: RaidRect, p: RaidPalette) {
 
 function obstacleModel(obstacle: RaidRect, p: RaidPalette, index: number) {
   if (obstacle.kind === 'building') return building(obstacle, p)
-  if (obstacle.kind === 'crate') return crate(obstacle, p)
-  if (obstacle.kind === 'shelf') return shelf(obstacle, p, index)
-  if (obstacle.kind === 'bed') return bed(obstacle, p)
-  if (obstacle.kind === 'firetruck') return firetruck(obstacle, p)
-  if (obstacle.kind === 'car') return abandonedCar(obstacle, p)
-  if (obstacle.kind === 'barrier') return jerseyBarrier(obstacle, p)
   if (obstacle.kind === 'sandbag') return sandbagWall(obstacle, p)
   if (obstacle.kind === 'lamp') return streetLamp(obstacle, p)
   if (obstacle.kind === 'tree') return createTree(obstacle.h, true, index)
@@ -424,7 +322,19 @@ function obstacleModel(obstacle: RaidRect, p: RaidPalette, index: number) {
     }
     cylinder(root, p.concrete, 0, h / 2 + .4, 0, w * .32, w * .5, h, 24)
     cylinder(root, p.darkMetal, 0, h + .43, 0, w * .3, w * .3, .1, 24)
-    for (const y of [1, h * .55, h]) cylinder(root, p.hazard, 0, y + .4, 0, w * .37, w * .37, .075, 24)
+    for (const y of [1, h * .55, h]) {
+      const r = w * (.51 - .18 * y / h)
+      cylinder(root, p.hazard, 0, y + .4, 0, r, r, .085, 24)
+    }
+    cylinder(root, p.rubber, 0, h + .46, 0, w * .305, w * .305, .09, 24)
+    mesh(root, Model.torus(w * .324, .09, 6, 32), p.metal, 0, h + .54, 0).rotation.x = Math.PI / 2
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4
+      const blade = mesh(root, Model.box(w * .22, .037, .21), p.metal, Math.cos(a) * w * .17, h + .54, Math.sin(a) * w * .17)
+      blade.rotation.y = -a + .36
+      cylinder(root, i % 2 ? p.glow('#ff7348') : p.snow, Math.cos(a) * w * .32, h + .63, Math.sin(a) * w * .32, .065, .085, .12)
+    }
+    cylinder(root, p.hazard, 0, h + .63, 0, .3, .36, .26)
   } else if (obstacle.kind === 'pond') {
     const ice = cylinder(root, p.ice, 0, .025, 0, 1, 1, .05, 40)
     ice.scale.set(w / 2, 1, d / 2)
@@ -435,61 +345,75 @@ function obstacleModel(obstacle: RaidRect, p: RaidPalette, index: number) {
       const sx = .2 + Math.abs(Math.sin(i * 3.7)) * .22
       const sy = .1 + Math.abs(Math.cos(i * 5.3)) * .12
       const sz = .18 + Math.abs(Math.sin(i * 2.9)) * .18
-      sphere(root, i % 3 === 0 ? p.snow : p.concrete, Math.cos(angle) * w * radMul, sy * .75, Math.sin(angle) * d * radMul, sx, sy, sz, 1)
+      const x = Math.cos(angle) * w * radMul, z = Math.sin(angle) * d * radMul
+      const rock = mesh(root, Model.pebble(1, 0), i % 3 === 0 ? p.snow : p.concrete, x, sy * .78, z)
+      rock.scale.set(sx * 1.3, sy * 1.6, sz)
+      rock.rotation.y = i
+      if (i % 3 === 0) for (let j = -1; j <= 1; j++) {
+        const reed = cylinder(root, p.sand, x + j * .113, .39, z + .11, .017, .032, .8 + .14 * j, 5)
+        reed.rotation.z = j * .37
+      }
     }
-    for (let i = 0; i < 6; i++) bar(root, p.snow, new Model.Vector3(-w * .28 + i * .3, .065, -.42), new Model.Vector3(-w * .1 + i * .44, .065, .52), .009)
+    for (let i = 0; i < 22; i++) {
+      const a = index + 2.4 * i
+      const r = .43 - (i % 5) * .019
+      const shard = cylinder(root, i % 3 ? p.iceCrystal : p.snow, Math.cos(a) * w * r, .074, Math.sin(a) * d * r, .36, .44, .064, 5)
+      shard.scale.set(.6 + i % 4 * .22, 1, .31 + i % 3 * .17)
+      shard.rotation.y = Math.PI / 2 - a
+    }
+    for (let i = 0; i < 13; i++) {
+      const a = 2.4 * i + index
+      const crack = (r: number, bend = 0) => new Model.Vector3(w * r * Math.cos(a + bend), .063, d * r * Math.sin(a + bend))
+      const mid = crack(.25 + .037 * (i % 4), .22)
+      bar(root, p.snow, crack(.12), mid, .018)
+      bar(root, p.snow, mid, crack(.48, .08), .012)
+      bar(root, p.snow, mid, crack(.397, .38), .009)
+    }
   } else if (obstacle.kind === 'court') {
     rounded(root, p.surface('#88746a', .85), 0, .025, 0, w, .05, d, .01)
     for (const x of [-w / 2, 0, w / 2]) rounded(root, p.cloth, x, .06, 0, .035, .02, d * .9, .002)
     for (const z of [-d / 2, d / 2]) rounded(root, p.cloth, 0, .06, z, w * .95, .02, .035, .002)
+    mesh(root, Model.torus(.74, .031, 5, 32), p.cloth, 0, .074, 0).rotation.x = Math.PI / 2
+    const { box, drum } = propParts(root)
+    for (const side of [-1, 1]) {
+      const x = side * w * .45
+      box(p.red, x * .765, .062, 0, 1.41, .016, 1.73)
+      drum(p.metal, x, .95, 0, .065, 1.91)
+      box(p.darkMetal, x, 1.92, 0, .134, .89, 1.57)
+      box(p.cloth, x, 1.92, 0, .142, .77, 1.45)
+      box(p.red, x, 1.83, 0, .158, .376, .61)
+      mesh(root, Model.torus(.25, .032, 5, 20), p.crimson, x - side * .32, 1.7, 0).rotation.x = Math.PI / 2
+    }
   } else if (obstacle.kind === 'gazebo') {
     for (const x of [-w * .38, w * .38]) for (const z of [-d * .38, d * .38]) rounded(root, p.wood, x, h * .43, z, .14, h * .86, .14)
     const roof = cylinder(root, p.red, 0, h, 0, .1, w * .74, .72, 4)
     roof.rotation.y = Math.PI / 4; roof.scale.z = d / w
     const roofSnow = cylinder(root, p.snow, 0, h + .08, 0, .08, w * .68, .6, 4)
     roofSnow.rotation.y = Math.PI / 4; roofSnow.scale.z = d / w
+    const { box, drum, rail } = propParts(root)
+    for (const s of [-1, 1]) {
+      box(p.wood, 0, 1.83, d * s * .43, w, .19, .141)
+      box(p.wood, w * s * .43, 1.83, 0, .141, .19, d)
+      for (const f of [-1, 1]) {
+        const x = s * w * .428, z = d * f * .428
+        rail(p.brass, [0, h + .426, 0], [x, h - .14, z], .055)
+        drum(p.red, x, 1.452, z, .16, .525)
+        drum(p.glow('#ffae4d'), x, 1.457, z, .175, .376)
+      }
+    }
+    drum(p.brass, 0, h + .47, 0, .177, .26)
     rounded(root, p.wood, 0, .35, 0, w * .75, .12, d * .4)
   } else if (obstacle.kind === 'pipe') {
     const pipe = cylinder(root, p.brass, 0, h * .55, 0, .23, .23, d, 14)
     pipe.rotation.x = Math.PI / 2
     for (const z of [-d * .35, 0, d * .35]) cylinder(root, p.darkMetal, 0, h * .55, z, .3, .3, .11, 14).rotation.x = Math.PI / 2
     for (const z of [-d * .35, d * .35]) rounded(root, p.metal, 0, h * .24, z, .52, h * .48, .26)
-  } else if (obstacle.kind === 'generator') {
-    rounded(root, p.metal, 0, h * .42, 0, w, h * .72, d, .08)
-    cylinder(root, p.brass, -w * .22, h * .84, 0, .32, .32, .48, 16)
-    mesh(root, Model.torus(.35, .05, 6, 20), p.darkMetal, w * .3, h * .65, d / 2 + .06)
-    for (let i = 0; i < 6; i++) {
-      const a = i / 6 * Math.PI * 2
-      bar(root, p.darkMetal, new Model.Vector3(w * .3, h * .65, d / 2 + .06), new Model.Vector3(w * .3 + Math.cos(a) * .33, h * .65 + Math.sin(a) * .33, d / 2 + .06), .025)
+    for (const z of [-d * .225, d * .225]) {
+      cylinder(root, p.darkMetal, 0, h * .84, z, .102, .142, .378)
+      mesh(root, Model.torus(.288, .051, 6, 16), p.crimson, 0, h, z).rotation.x = Math.PI / 2
+      for (let i = 0; i < 3; i++) mesh(root, Model.box(.56, .04, .053), p.crimson, 0, h, z).rotation.y = i * 1.047
+      cylinder(root, p.hazard, 0, h + .025, z, .084, .084, .092)
     }
-    rounded(root, p.glow('#7cf2b4', 1.8), -w * .02, h * .85, d / 2 + .07, .24, .16, .04, .01)
-  } else if (obstacle.kind === 'container') {
-    rounded(root, obstacle.color ? p.surface(obstacle.color, .52, .26) : p.metal, 0, h / 2, 0, w, h, d, .035)
-    for (let x = -w / 2 + .16; x < w / 2; x += .28) rounded(root, p.darkMetal, x, h / 2, d / 2 + .025, .045, h * .9, .04, .008)
-    for (const x of [-w * .25, w * .25]) rounded(root, p.brass, x, h * .5, d / 2 + .07, .045, h * .72, .04, .008)
-    rounded(root, p.snow, 0, h + .04, 0, w * .95, .09, d * .94, .04)
-  } else if (obstacle.kind === 'locker' || obstacle.kind === 'cabinet') {
-    rounded(root, p.metal, 0, h / 2, 0, w, h, d, .035)
-    const count = Math.max(2, Math.floor(w / .65))
-    for (let i = 0; i < count; i++) {
-      const x = -w / 2 + (i + .5) * w / count
-      rounded(root, p.darkMetal, x, h * .52, d / 2 + .025, w / count - .06, h * .88, .035, .012)
-      rounded(root, p.brass, x + w / count * .28, h * .52, d / 2 + .06, .025, .18, .035, .005)
-      for (let vent = 0; vent < 3; vent++) rounded(root, p.metal, x, h * .78 + vent * .07, d / 2 + .05, w / count * .55, .018, .02, .003)
-    }
-  } else if (obstacle.kind === 'checkout') {
-    rounded(root, p.concrete, 0, h / 2, 0, w, h, d, .045)
-    rounded(root, p.rubber, 0, h + .025, 0, w * .7, .06, d * .75)
-    rounded(root, p.darkMetal, w * .33, h + .22, 0, .38, .4, .35)
-    rounded(root, p.glow('#80e0c4', 1.8), w * .33, h + .28, d * .18, .28, .2, .025)
-  } else if (obstacle.kind === 'desk') {
-    rounded(root, p.wood, 0, h, 0, w, .1, d, .025)
-    for (const x of [-w * .38, w * .38]) for (const z of [-d * .32, d * .32]) rounded(root, p.metal, x, h / 2, z, .045, h, .045, .008)
-    rounded(root, p.cloth, -.15, h + .065, 0, .35, .025, .28, .008).rotation.y = .12
-    rounded(root, p.red, .19, h + .055, .08, .22, .06, .3, .008)
-  } else if (obstacle.kind === 'bench') {
-    for (let i = 0; i < 4; i++) rounded(root, p.wood, 0, h * .65, -d / 2 + (i + .5) * d / 4, w, .09, d / 4 - .035, .015)
-    for (const x of [-w * .35, w * .35]) rounded(root, p.darkMetal, x, h * .3, 0, .08, h * .6, d * .7, .015)
   } else if (obstacle.kind === 'wall') {
     const wallMat = obstacle.color ? p.surface(obstacle.color, .82) : p.concrete
     rounded(root, wallMat, 0, h / 2, 0, w, h, d, .03)
@@ -539,19 +463,6 @@ function obstacleModel(obstacle: RaidRect, p: RaidPalette, index: number) {
     panel.castShadow = false
     panel.receiveShadow = false
     root.add(panel)
-  } else if (obstacle.kind === 'pillar') {
-    const colMat = obstacle.color ? p.surface(obstacle.color, .76) : p.concrete
-    rounded(root, colMat, 0, h / 2, 0, w, h, d, .06)
-    rounded(root, p.hazard, 0, .28, 0, w + .04, .18, d + .04, .02)
-    rounded(root, p.darkMetal, 0, .1, 0, w + .08, .2, d + .08, .02)
-    rounded(root, p.snow, 0, h + .04, 0, w + .04, .1, d + .04, .03)
-  } else if (obstacle.kind === 'fridge') {
-    const bodyMat = obstacle.color ? p.surface(obstacle.color, .45, .28) : p.metal
-    rounded(root, bodyMat, 0, h / 2, 0, w, h, d, .04)
-    rounded(root, p.glass, w / 2 + .02, h * .52, 0, .04, h * .72, d * .88, .01)
-    rounded(root, p.glass, -w / 2 - .02, h * .52, 0, .04, h * .72, d * .88, .01)
-    rounded(root, p.glow('#9ee8f5', 1.25), 0, h * .86, 0, w + .06, .06, d * .9, .01)
-    rounded(root, p.darkMetal, 0, h + .04, 0, w * .92, .08, d * .92, .02)
   } else if (obstacle.kind === 'booth') {
     const wallMat = obstacle.color ? p.surface(obstacle.color, .74) : p.metal
     rounded(root, wallMat, 0, h * .28, 0, w, h * .56, d, .05)
@@ -565,12 +476,12 @@ function obstacleModel(obstacle: RaidRect, p: RaidPalette, index: number) {
     const foliage = obstacle.color ? p.surface(obstacle.color, .92) : p.olive
     rounded(root, foliage, 0, h * .46, 0, w, h * .92, d, .18)
     rounded(root, p.snow, 0, h * .92, 0, w * .92, .16, d * .92, .09)
-  } else return crate(obstacle, p)
+  } else rounded(root, p.wood, 0, h * .5, 0, w, h, d)
   return root
 }
 
-export function createObstacleModel(obstacle: RaidRect, palette: RaidPalette, index: number) {
-  const root = obstacleModel(obstacle, palette, index)
+export function createObstacleModel(obstacle: RaidRect, palette: RaidPalette, index: number, location: SurfaceLocation['id']) {
+  const root = createRaidProp(obstacle, palette, index, location) ?? obstacleModel(obstacle, palette, index)
   root.position.set(obstacle.x, 0, obstacle.z)
   root.userData.kind = obstacle.kind
   return root
@@ -629,50 +540,62 @@ export function createArenaPerimeter(location: SurfaceLocation, p: RaidPalette, 
   return root
 }
 
-/** Tiered Duckov-style loot containers: supply crate, medical hardcase, military ammo box, golden safe. */
+/** The open case has a recessed tray. Only the lid and its trim follow the hinge. */
 export function createLootCrate(kind: RaidContainerKind, rare: boolean, p: RaidPalette) {
-  const root = new Model.Group()
-  const lid = new Model.Group()
-  lid.position.set(0, .54, -.33)
-
-  let glowColor = '#93dfd2'
-  if (kind === 'safe' || rare) {
-    glowColor = '#ffd46b'
-    rounded(root, p.darkMetal, 0, .28, 0, .82, .56, .68, .04)
-    for (const x of [-.38, .38]) rounded(root, p.gold, x, .28, 0, .06, .58, .7, .015)
-    const dial = cylinder(root, p.gold, 0, .28, .35, .11, .11, .05, 14)
-    dial.rotation.x = Math.PI / 2
-    rounded(root, p.glow('#ffd46b', 1.8), 0, .44, .35, .26, .045, .03, .01)
-    rounded(lid, p.darkMetal, 0, 0, .33, .84, .1, .7, .03)
-    rounded(lid, p.gold, 0, .055, .33, .62, .03, .5, .01)
-  } else if (kind === 'medical') {
-    glowColor = '#7cf0b5'
-    rounded(root, p.mint, 0, .25, 0, .76, .5, .58, .05)
-    rounded(root, p.crimson, 0, .25, .3, .26, .08, .03, .01)
-    rounded(root, p.crimson, 0, .25, .3, .08, .26, .03, .01)
-    for (const x of [-.26, .26]) rounded(root, p.metal, x, .28, .3, .06, .16, .04, .01)
-    rounded(lid, p.mint, 0, -.02, .29, .78, .09, .6, .04)
-    rounded(lid, p.crimson, 0, .035, .29, .24, .025, .08, .006)
-    rounded(lid, p.crimson, 0, .035, .29, .08, .025, .24, .006)
-  } else if (kind === 'military') {
-    glowColor = '#f4b566'
-    rounded(root, p.olive, 0, .26, 0, .86, .52, .62, .035)
-    for (const x of [-.34, 0, .34]) rounded(root, p.darkMetal, x, .26, .32, .055, .48, .035, .008)
-    rounded(root, p.hazard, 0, .26, .325, .52, .08, .025, .006)
-    rounded(lid, p.olive, 0, -.01, .31, .88, .1, .64, .03)
-    for (const x of [-.28, .28]) rounded(lid, p.brass, x, .05, .31, .07, .04, .6, .01)
+  const root = new Model.Group(), lid = new Model.Group()
+  const base = propParts(root), top = propParts(lid)
+  const safe = kind === 'safe' || rare
+  const medical = kind === 'medical', military = kind === 'military'
+  const glowColor = safe ? '#ffd46b' : medical ? '#7cf0b5' : military ? '#ffad54' : '#93dfd2'
+  const light = p.glow(glowColor)
+  const shell = safe ? p.surface('#b97128', .34, .24) : medical ? p.mint : military ? p.olive : p.wood
+  const trim = safe ? p.hazard : p.metal
+  const w = safe ? 1.08 : .958, d = safe ? .87 : .73
+  const h = safe ? .625 : .53
+  const z = d / 2
+  lid.position.set(0, h, -z)
+  base.pad(p.shadow, 0, .019, 0, w * 1.76, d * 1.78)
+  base.box(p.rubber, 0, .105, 0, w, .186, d, .039)
+  base.box(shell, 0, .185, 0, w, .184, d)
+  base.box(p.darkMetal, 0, .28, 0, w - .08, .05, d - .08)
+  for (const s of [-1, 1]) {
+    base.box(shell, 0, h / 2, s * (z - .052), w, h, .092)
+    base.box(shell, s * (w / 2 - .048), h / 2, 0, .088, h, d)
+    base.box(p.rubber, s * w * .5, h * .68, 0, .05, .14, d * .6)
+    base.box(trim, s * w * .515, h * .68, 0, .045, .052, d * .42)
+    base.box(p.darkMetal, 0, h - .068, s * z, w, .105, .06)
+    const u = s * w * .358
+    base.box(p.rubber, u, h * .515, z + .025, .123, h * .96, .067)
+    base.box(trim, u, h - .11, z + .065, .108, .17, .045)
+    top.box(p.darkMetal, u, .042, z, .12, .16, d + .046, .025)
+    top.box(trim, u, .124, z, .084, .044, d * .8)
+    for (const f of [-1, 1]) {
+      base.box(trim, s * (w * .5 - .048), h * .448, f * (z - .038), .133, h * .858, .134, .031)
+      top.box(light, u, .134, z + f * d * .405, .087, .04, .098)
+    }
+  }
+  top.box(shell, 0, .023, z, w, .131, d, .045)
+  top.box(p.darkMetal, 0, -.045, z, w * .61, .03, d * .82)
+  top.box(light, 0, .033, d + .013, .466, .053, .032)
+  if (safe) {
+    top.box(p.darkMetal, 0, .094, z, .5, .062, .5, .028).rotation.y = Math.PI / 4
+    top.drum(trim, 0, .154, z, .24, .077)
+    top.drum(p.darkMetal, 0, .196, z, .169, .023)
+    top.box(light, 0, .219, z, .172, .032, .172).rotation.y = Math.PI / 4
+    base.drum(p.hazard, 0, .32, z + .052, .148, .107).rotation.x = Math.PI / 2
+    base.drum(p.rubber, 0, .32, z + .108, .082, .026).rotation.x = Math.PI / 2
+  } else if (medical) {
+    top.cross(p.crimson, 0, .11, z, .474)
+    base.box(p.crimson, 0, .244, z, .3, .09, .039)
+    base.box(p.crimson, 0, .244, z, .097, .29, .04)
   } else {
-    const body = crate({ x: 0, z: 0, w: .78, d: .64, h: .5, kind: 'crate' }, p)
-    root.add(body)
-    rounded(lid, p.wood, 0, -.01, .32, .8, .085, .66, .022)
-    for (const x of [-.26, .26]) rounded(lid, p.darkMetal, x, .045, .32, .055, .035, .64, .008)
-    rounded(lid, p.brass, 0, -.02, .65, .14, .08, .035, .01)
+    for (const s of [-1, 1]) top.box(military ? p.hazard : p.sand, 0, .108, z + s * .11, .428, .045, .106).rotation.y = s * .26
+    base.box(light, 0, .29, z + .02, .36, .066, .045)
   }
   batchStaticMeshes(root)
   batchStaticMeshes(lid)
   root.add(lid)
 
-  const isRare = kind === 'safe' || rare
   const glow = new Model.Mesh(
     sharedGeometries.crateGlow,
     p.unlit(`crate-glow:${glowColor}`, { color: glowColor, transparent: true, opacity: .82, depthWrite: false, additive: true }),
@@ -680,10 +603,10 @@ export function createLootCrate(kind: RaidContainerKind, rare: boolean, p: RaidP
   glow.rotation.x = Math.PI / 2; glow.position.y = .04
   root.add(glow)
 
-  const beaconHeight = isRare ? 2.4 : 1.45
+  const beaconHeight = safe ? 2.4 : 1.45
   const beacon = new Model.Mesh(
-    isRare ? sharedGeometries.crateBeaconRare : sharedGeometries.crateBeaconStd,
-    p.unlit(`crate-beacon:${glowColor}:${isRare ? 1 : 0}`, { color: glowColor, transparent: true, opacity: isRare ? .18 : .1, depthWrite: false, additive: true, doubleSided: true }),
+    safe ? sharedGeometries.crateBeaconRare : sharedGeometries.crateBeaconStd,
+    p.unlit(`crate-beacon:${glowColor}:${safe ? 1 : 0}`, { color: glowColor, transparent: true, opacity: safe ? .18 : .1, depthWrite: false, additive: true, doubleSided: true }),
   )
   beacon.position.y = beaconHeight / 2 + .2
   root.add(beacon)
@@ -697,11 +620,23 @@ export function createLootCrate(kind: RaidContainerKind, rare: boolean, p: RaidP
 /** Interactive explosive red fuel barrel with yellow hazard band & warning glint. */
 export function createExplosiveBarrel(p: RaidPalette) {
   const root = new Model.Group()
-  cylinder(root, p.crimson, 0, .44, 0, .31, .31, .86, 14)
-  for (const y of [.08, .3, .58, .82]) cylinder(root, p.darkMetal, 0, y, 0, .33, .33, .055, 14)
-  cylinder(root, p.hazard, 0, .44, 0, .322, .322, .16, 14)
-  cylinder(root, p.metal, .11, .89, .06, .045, .045, .06, 10)
-  cylinder(root, p.metal, -.12, .885, -.05, .028, .028, .05, 8)
+  const { pad, drum, box } = propParts(root)
+  const enamel = p.surface('#eb3a21', .43, .08)
+  pad(p.shadow, 0, .018, 0, 1.45, 1.45)
+  drum(enamel, 0, .5, 0, .365, .96)
+  for (const y of [.065, .29, .687, .951]) drum(p.darkMetal, 0, y, 0, .386, .058)
+  drum(p.hazard, 0, .49, 0, .374, .206)
+  for (let i = 0; i < 12; i++) {
+    const a = i * Math.PI / 6
+    box(p.rubber, .375 * Math.sin(a), .49, .375 * Math.cos(a), .087, .223, .023).rotation.set(0, a, -.43)
+  }
+  drum(p.darkMetal, 0, .986, 0, .351, .046)
+  drum(p.red, 0, 1.02, 0, .31, .036)
+  drum(p.metal, -.154, 1.047, -.12, .078, .062)
+  drum(p.glow('#ff652e'), -.154, 1.09, -.12, .058, .024)
+  box(p.hazard, .057, 1.052, .044, .262, .031, .262).rotation.y = Math.PI * .25
+  box(p.rubber, .057, 1.074, .014, .05, .029, .122)
+  box(p.rubber, .057, 1.074, .133, .053, .029, .044)
   batchStaticMeshes(root, false)
   const ring = new Model.Mesh(
     sharedGeometries.barrelRing,

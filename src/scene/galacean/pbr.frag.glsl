@@ -48,6 +48,12 @@ void main() {
     gl_FragColor.rgb += bounce * material.diffuseColor * material.diffuseAO;
   #else
     #include <FogFragment>
+    #ifdef CW_RAID_COVER
+      // Cool sky on horizontal panels, reflected amber from the wet pavement
+      // on vertical panels. Keep black trim dark enough to outline the props.
+      vec3 fill = mix(vec3(.28, .205, .149), vec3(.17, .28, .33), max(geometry.normal.y, 0.));
+      gl_FragColor.rgb += fill * material.diffuseColor * material.diffuseAO;
+    #endif
   #endif
   gl_FragColor.rgb = filmic(gl_FragColor.rgb);
   #ifdef CW_RAID_FOW

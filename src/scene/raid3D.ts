@@ -69,6 +69,7 @@ interface EnemyView {
 interface Floater {
   element: HTMLElement
   world: Model.Vector3
+  offset: number
   life: number
   maxLife: number
 }
@@ -450,7 +451,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
   dynamicRoot.add(extraction)
 
   // VFX engine
-  const vfx = createRaidVfx(effectsRoot, palette, renderer)
+  const vfx = createRaidVfx(effectsRoot, palette, renderer, reducedMotion)
 
   // Helper to construct articulated humanoid views
   function makeHumanoid(appearance: CharacterAppearance, role: 'player' | 'companion', weaponKind: RaidWeapon, weaponMesh: Model.Group): HumanoidView {
@@ -649,6 +650,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
   let shake = 0
   let counterFocus = 0
   let bossFraming = 0
+  let hitSide = 1
   let bountyPromptAt = 0
   let hitstop = 0
   let lastEventTick = -1
@@ -676,12 +678,13 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
   const _shakePos = new Model.Vector3()
   const _shakeLook = new Model.Vector3()
 
-  function floater(text: string, world: Model.Vector3, kind = '') {
+  function floater(text: string, world: Model.Vector3, kind = '', offset = 0) {
     const element = document.createElement('div')
     element.className = `raid-hit-number ${kind}`
     element.textContent = text
     worldUI.appendChild(element)
-    floaters.push({ element, world: world.clone(), life: kind === 'extracted' ? 1.2 : .88, maxLife: kind === 'extracted' ? 1.2 : .88 })
+    const life = offset ? .68 : kind === 'extracted' ? 1.2 : .88
+    floaters.push({ element, world: world.clone(), offset, life, maxLife: life })
   }
 
   function projectCoords(wx: number, wy: number, wz: number) {
@@ -762,7 +765,10 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
           if (eView?.humanAnim) eView.humanAnim.hurt = 1
           if (eView?.beastAnim) eView.beastAnim.hurt = 1
           const label = ev.crit ? `−${ev.damage}!` : `−${ev.damage}`
-          floater(label, new Model.Vector3(ev.x, ev.enemyKind === 'bear' ? 1.15 : .88, ev.z), ev.killed ? 'kill' : ev.crit ? 'heavy' : '')
+          hitSide *= -1
+          const bear = ev.enemyKind === 'bear'
+          floater(label, new Model.Vector3(ev.x, bear ? 2.16 : 1.58, ev.z),
+            ev.killed ? 'kill' : ev.crit ? 'heavy' : '', hitSide * (bear ? 1.18 : .74))
           if (ev.killed) {
             shake = Math.max(shake, .24)
             hitstop = Math.max(hitstop, .04)
@@ -800,13 +806,12 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
         hitstop = Math.max(hitstop, .052)
         shake = Math.max(shake, .31)
         audio.counter()
-        floater('反击', new Model.Vector3(ev.x, 2.14, ev.z), 'counter')
+        floater('反击', new Model.Vector3(ev.x, 2.2, ev.z), 'counter', hitSide * 1.18)
       } else if (ev.type === 'explosion') {
         vfx.spawnExplosion(ev.x, ev.z, ev.radius)
         shake = Math.max(shake, .55)
         hitstop = Math.max(hitstop, .05)
         audio.explosion()
-        floater('BOOM!', new Model.Vector3(ev.x, 1.4, ev.z), 'heavy')
         options.feedback({ kind: 'explosion' })
       } else if (ev.type === 'boss') {
         const down = ev.phase === 'down'
@@ -850,7 +855,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
         vfx.spawnLootBurst(ev.x, ev.z, ev.rare, ev.items)
         audio.loot(ev.rare)
         if (ev.containerId > 0 || ev.kind === 'corpse') {
-          floater(ev.rare ? '稀有物资!' : ev.kind === 'corpse' ? '已搜刮' : '物资已入包', new Model.Vector3(ev.x, 1.15, ev.z), 'loot')
+          floater(ev.rare ? '稀有物资!' : ev.kind === 'corpse' ? '已搜刮' : '物资已入包', new Model.Vector3(ev.x, ev.rare ? 2.65 : 1.6, ev.z), 'loot', ev.rare ? 1.48 : .94)
         }
         options.feedback({ kind: 'loot', items: ev.items, rare: ev.rare })
       } else if (ev.type === 'heal') {
@@ -910,10 +915,16 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
 
   function updateCamera(dt: number) {
     const boss = state.enemies.find(enemy => enemy.boss && enemy.hp > 0)
-    const inFrame = boss && Math.hypot(boss.x - state.player.x, boss.z - state.player.z) <= 10 &&
+    const inFrame = !reducedMotion.matches && boss && Math.hypot(boss.x - state.player.x, boss.z - state.player.z) <= 10 &&
       isPointVisible(state.fog, boss.x, boss.z)
-    bossFraming = reducedMotion.matches ? 0 : Model.lerp(bossFraming, inFrame ? 1 : 0, 1 - Math.exp(-dt * 4))
-    camera.zoom = 1 - .11 * bossFraming
+    // Fit both actors and the frost warning in the playable area. Move in for
+    // the close exchange, easing back out for a vertical chase or mouse aim.
+    const dx = inFrame ? boss.x - state.player.x : 0
+    const dz = inFrame ? boss.z - state.player.z : 0
+    const span = Math.abs(dx + dz) * .5
+    const zoom = inFrame ? (pointerActive ? -.06 : Model.clamp(.27 - span * .042, -.08, .18)) : 0
+    bossFraming = Model.lerp(bossFraming, zoom, 1 - Math.exp(-dt * 4))
+    camera.zoom = 1 + bossFraming
     if (state.status === 'extracted' && !reducedMotion.matches) {
       departure = Math.min(1, departure + dt / .8)
       camera.zoom -= .22 * departure * (2 - departure)
@@ -921,11 +932,13 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
       counterFocus = Math.max(0, counterFocus - dt)
       if (!reducedMotion.matches) camera.zoom += Math.sin(counterFocus / .42 * Math.PI) * .045
     }
-    const targetLookX = pointerActive ? (pointerNdcX - pointerNdcY) * 1.15 : Math.cos(state.player.angle) * .8
-    const targetLookZ = pointerActive ? (-pointerNdcX - pointerNdcY) * 1.15 : Math.sin(state.player.angle) * .8
+    const follow = inFrame && !pointerActive
+    const targetLookX = follow ? dx * .44 - .32 : pointerActive ? (pointerNdcX - pointerNdcY) * 1.15 : Math.cos(state.player.angle) * .8
+    const targetLookZ = follow ? dz * .44 - .32 : pointerActive ? (-pointerNdcX - pointerNdcY) * 1.15 : Math.sin(state.player.angle) * .8
     const lookSmooth = 1 - Math.exp(-dt * 5.2)
-    lookAhead.x = Model.lerp(lookAhead.x, Model.clamp(targetLookX, -1.6, 1.6), lookSmooth)
-    lookAhead.z = Model.lerp(lookAhead.z, Model.clamp(targetLookZ, -1.6, 1.6), lookSmooth)
+    const limit = follow ? 3.9 : 1.6
+    lookAhead.x = Model.lerp(lookAhead.x, Model.clamp(targetLookX, -limit, limit), lookSmooth)
+    lookAhead.z = Model.lerp(lookAhead.z, Model.clamp(targetLookZ, -limit, limit), lookSmooth)
     const camSmooth = 1 - Math.exp(-dt * 8.5)
     cameraTarget.x = Model.lerp(cameraTarget.x, state.player.x + lookAhead.x, camSmooth)
     cameraTarget.z = Model.lerp(cameraTarget.z, state.player.z + lookAhead.z, camSmooth)
@@ -1291,7 +1304,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
       const pos = reviving && state.companion
         ? projectCoords(state.companion.x, 1.15, state.companion.z)
         : searching && near
-          ? projectCoords(near.x, near.kind === 'corpse' ? 1.05 : 1.35, near.z)
+          ? projectCoords(near.x, bounty ? 3 : near.kind === 'corpse' ? 1.05 : 1.35, near.z)
           : projectCoords(state.player.x, 1.7, state.player.z)
       if (!progressRingVisible) { progressRing.style.opacity = '1'; progressRingVisible = true }
       const cls = `raid-world-ring ${reviving ? 'revive' : extracting ? 'extract' : 'search'}`
@@ -1330,7 +1343,8 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
       item.life -= dt
       if (item.life <= 0) { item.element.remove(); floaters.splice(i, 1); continue }
       const t = 1 - item.life / item.maxLife
-      const position = projectCoords(item.world.x, item.world.y + t * .92, item.world.z)
+      const position = projectCoords(item.world.x, item.world.y + (item.offset ? 1.7 : .92) * t, item.world.z)
+      position.x += item.offset * (viewportHeight / camera.height() + 12 + 19 * t)
       const pop = t < .16 ? .7 + (t / .16) * .45 : 1.15 - (t - .16) * .25
       item.element.style.transform = `translate3d(${position.x.toFixed(1)}px,${position.y.toFixed(1)}px,0) translate(-50%,-50%) scale(${pop.toFixed(2)})`
       item.element.style.opacity = (item.life / item.maxLife).toFixed(2)

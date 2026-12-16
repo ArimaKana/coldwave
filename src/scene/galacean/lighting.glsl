@@ -35,8 +35,8 @@ vec3 applyRaidFog(vec3 color, vec3 worldPos) {
     float front = (offset.x + offset.y) * .707107;
     if (front > 0. && worldPos.y > .08) {
       vec2 planar = vec2(offset.x - offset.y, worldPos.y - .72 - front) * .707107;
-      float cut = 1. - smoothstep(.85, 3.65, dot(planar, planar));
-      cut *= smoothstep(0., .75, front) * smoothstep(.08, .46, worldPos.y);
+      float cut = 1. - smoothstep(2.4, 6.8, dot(planar, planar));
+      cut *= smoothstep(0., .46, front) * smoothstep(.08, .36, worldPos.y);
       float stipple = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711, .00584))));
       if (cut > stipple) discard;
     }

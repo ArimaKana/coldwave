@@ -281,7 +281,12 @@
 .raid-enemy-tag > i { display: block; width: 48px; height: 7px; padding: 1px; border: 1px solid #071018cc; background: #101c24dd; transform: skewX(-12deg); box-shadow: 0 1px 4px #0006; }
 .raid-enemy-tag > i > b { display: block; height: 100%; background: linear-gradient(90deg, #e05248, #ff7d6b); transition: width .12s; }
 .raid-enemy-weapon { padding: 1px 4px; border-radius: 3px; color: #ffedd5; background: #1d251fe6; font-size: 9px; line-height: 1.2; white-space: nowrap; }
-.raid-assisted-target { position: absolute; left: 0; top: 0; width: 26px; height: 21px; border: 2px solid #8eeeff; border-radius: 5px; box-shadow: 0 0 0 1px #163746, 0 0 8px #38badf66; }
+.raid-assisted-target {
+  position: absolute; left: 0; top: 0; width: 34px; height: 28px; border: 2px solid #b4f9ff;
+  border-radius: 7px; box-shadow: 0 0 0 1px #163746, 0 0 8px #38badf66;
+  --corners: linear-gradient(90deg, #000 9px, transparent 9px calc(100% - 9px), #000 0);
+  mask: var(--corners) top / 100% 9px no-repeat, var(--corners) bottom / 100% 9px no-repeat;
+}
 .raid-enemy-tag.wolf > i > b { background: linear-gradient(90deg, #e09848, #ffc26b); }
 .raid-enemy-tag.bear > i { width: 58px; height: 8px; }
 .raid-enemy-tag.elite > span { display: block; padding: 1px 5px; border-radius: 3px; background: #2d1b12dd; border: 1px solid #ffca5788; color: #ffe185; font-size: 9px; font-weight: 700; letter-spacing: .5px; text-shadow: 0 1px 2px #000; white-space: nowrap; }
@@ -482,13 +487,17 @@
 .raid-immersive .raid-health { position: relative; }
 .raid-immersive .raid-health .raid-dodge-charge i { background: #eefbff; transition: width .06s linear; }
 .raid-counter {
-  position: absolute; z-index: 6; top: 63%; left: 50%; transform: translateX(-50%); pointer-events: none;
+  position: absolute; z-index: 6; top: max(65px, calc(env(safe-area-inset-top) + 60px)); left: 50%; transform: translateX(-50%); pointer-events: none;
   display: flex; align-items: center; gap: 7px; padding: 6px 10px; font-size: 12px; white-space: nowrap;
   background: linear-gradient(90deg, #0a2932cf, #072333f0); color: #9dfaff; letter-spacing: 1px;
 }
 .raid-counter strong { color: #fff; }
 .raid-counter i { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; transform-origin: left; background: #84ffff; transition: transform .06s linear; }
-.raid-mobile .raid-counter { top: 58%; font-size: 10px; padding: 4px 6px; }
+.raid-mobile .raid-counter { top: max(45px, calc(env(safe-area-inset-top) + 42px)); font-size: 10px; padding: 4px 6px; }
+@media (max-width: 720px) {
+  .raid-mobile .raid-counter { top: auto; bottom: calc(var(--edge-bottom) + 55px); }
+  .raid-mobile .raid-counter:has(~ .raid-notice) { bottom: calc(var(--edge-bottom) + 88px); }
+}
 .raid-clock-row { display: flex; align-items: center; justify-self: center; gap: 6px; }
 .raid-boss {
   --hp-color: #ffbc69;

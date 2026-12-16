@@ -51,7 +51,9 @@ const { game, mode: saveMode, restored, recovered, degraded, conflict, cloudSave
 const { checking: checkingFollowReward, saving: savingFollowReward, check: checkFollowReward, cancel: cancelFollowReward } = useFollowReward(game, save)
 const rewindError = ref('')
 const checkingSave = computed(() => saveMode.value === 'checking')
-const currentAnnouncement = announcementsByVersion[gameVersion]
+// Newest first: a release without its own entry keeps the previous announcement and its read state.
+const announcementVersion = Object.keys(announcementsByVersion)[0]
+const currentAnnouncement = announcementsByVersion[announcementVersion]
 const cloudSaveDiagnostic = computed(() => cloudSaveFailure.value
   ? [`游戏版本：${gameVersion}`, formatCloudSaveFailure(cloudSaveFailure.value)].join('\n') : '')
 const saveLocationLabel = computed(() => {
@@ -929,9 +931,9 @@ watch(checkingSave, checking => {
   if (game.cheatMode) notify('作弊模式：全部家具解锁，回响、建材与行动无限。')
 })
 watch(() => !checkingSave.value && !waitingForQuality.value, ready => {
-  if (!ready || !currentAnnouncement || game.readAnnouncementVersions.includes(gameVersion)) return
+  if (!ready || !currentAnnouncement || game.readAnnouncementVersions.includes(announcementVersion)) return
   dialog.value = 'announcement'
-  game.readAnnouncementVersions.push(gameVersion)
+  game.readAnnouncementVersions.push(announcementVersion)
   flushAutosave()
 })
 watch(() => [modalOpen.value, dialog.value, game.event?.id, saveMode.value, savingFollowReward.value, saveTask.value] as const, async ([open, currentDialog], previous) => {
@@ -1197,7 +1199,7 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else-if="dialog === 'announcement'">
-        <small>版本 {{ gameVersion }}</small>
+        <small>版本 {{ announcementVersion }}</small>
         <h2 id="modal-title">更新公告</h2>
         <ol class="announcement-list"><li v-for="change in currentAnnouncement" :key="change">{{ change }}</li></ol>
         <p class="modal-story">欢迎在视频评论区或 Toy 里留言，也可以私信告诉我你的游玩建议。</p>

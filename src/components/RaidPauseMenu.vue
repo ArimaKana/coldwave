@@ -54,7 +54,7 @@ watch(page, (current, previous) => {
             <span class="guide-icon combat"><GameIcon :name="isFirearm(weapon) ? 'weapon' : weapon" :size="21" /></span>
             <div><h3>遇敌时可以绕开</h3>
               <p>掩体能挡住敌人的视线，步行比冲刺安静。枪声只会惊动听得到的敌人。敌对幸存者和狼会提醒附近的同类，熊各自行动。</p>
-              <p v-if="touch"><template v-if="isFirearm(weapon)">用左摇杆转向，点「开火」朝当前方向射击，按住可连续开火。</template><template v-else>敌人靠近时，点「{{ meleeAction }}」攻击。</template>点「翻滚」可以拉开距离。</p>
+              <p v-if="touch">左摇杆轻推步行，推到底冲刺。<template v-if="isFirearm(weapon)">点「开火」朝当前方向射击，按住拖动可边走边瞄准、连续开火。</template><template v-else>敌人靠近时，点「{{ meleeAction }}」攻击。</template>点「翻滚」可以拉开距离。</p>
               <p v-else><template v-if="isFirearm(weapon)">移动鼠标瞄准，按左键开火。</template><template v-else>敌人靠近时，按鼠标左键{{ meleeAction }}。</template>按 <kbd>C</kbd> 翻滚可以拉开距离。</p>
               <p v-if="isFirearm(weapon) && aimAssist">{{ touch ? '辅助瞄准会选中面向方向内、射程内且无遮挡的敌人。' : '准星靠近射程内无遮挡的敌人时，辅助瞄准会微调射击方向。' }}蓝色标记表示已选中，可以在暂停菜单关闭。</p>
             </div>

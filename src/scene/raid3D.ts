@@ -1177,6 +1177,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
         const base = e.kind === 'bear' ? '暴熊' : e.kind === 'wolf' ? '恶狼' : '倒地敌人'
         label = `按住 E 搜刮${e.elite ? `精英${base}` : base}`
       }
+      if (options.touch) label = label.replace('按住 E ', '长按')
       if (lastNearbyLabelText !== label) { nearbyLabel.textContent = label; lastNearbyLabelText = label }
       nearbyLabel.style.transform = `translate3d(${pos.x.toFixed(1)}px,${pos.y.toFixed(1)}px,0) translate(-50%,-100%)`
     }

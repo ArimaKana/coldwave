@@ -128,6 +128,61 @@ describe('Toy SDK cloud storage adapter', () => {
   })
 })
 
+describe('landscape gameplay', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('gates both phones and tablets until the host and viewport have rotated', async () => {
+    const { requiresLandscape } = await import('./toy')
+    for (const deviceType of ['phone', 'tablet'] as const) {
+      expect(requiresLandscape({ deviceType, orientation: 'portrait' }, 844, 390)).toBe(true)
+      expect(requiresLandscape({ deviceType, orientation: 'landscape' }, 390, 844)).toBe(true)
+      expect(requiresLandscape({ deviceType, orientation: 'landscape' }, 844, 390)).toBe(false)
+      expect(requiresLandscape({ deviceType, viewport: { width: 390, height: 844 } }, 844, 390)).toBe(true)
+    }
+    expect(requiresLandscape({ deviceType: 'desktop', orientation: 'portrait' }, 480, 800)).toBe(false)
+  })
+
+  it('uses the browser on standalone mobile devices', async () => {
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (iPad)' })
+    const { requiresLandscape } = await import('./toy')
+    expect(requiresLandscape(undefined, 768, 1024)).toBe(true)
+    expect(requiresLandscape(undefined, 1024, 768)).toBe(false)
+  })
+
+  it('requests immersive landscape and ignores a stale read after a newer host event', async () => {
+    let notify!: (state: { deviceType: 'phone'; orientation: 'landscape' }) => void
+    let resolve!: (state: { deviceType: 'phone'; orientation: 'portrait' }) => void
+    const unsubscribe = vi.fn(), changed = vi.fn(), setContainerMode = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('window', { toy: {
+      setContainerMode,
+      getContainerState: () => new Promise(done => { resolve = done }),
+      onContainerChange: (listener: typeof notify) => { notify = listener; return unsubscribe },
+    } })
+    const { observeToyContainer, requestLandscape } = await import('./toy')
+    const observer = observeToyContainer(changed)
+    await requestLandscape()
+    expect(setContainerMode).toHaveBeenCalledWith({ orientation: 'landscape', immersive: true })
+    notify({ deviceType: 'phone', orientation: 'landscape' })
+    resolve({ deviceType: 'phone', orientation: 'portrait' })
+    await new Promise(done => setTimeout(done, 0))
+    expect(changed).toHaveBeenCalledTimes(1)
+    expect(changed).toHaveBeenCalledWith({ deviceType: 'phone', orientation: 'landscape' })
+    observer.dispose()
+    notify({ deviceType: 'phone', orientation: 'landscape' })
+    expect(changed).toHaveBeenCalledTimes(1)
+    expect(unsubscribe).toHaveBeenCalledOnce()
+  })
+
+  it('falls back to a browser lock when Toy rejects the request', async () => {
+    const lock = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('document', { fullscreenEnabled: false })
+    vi.stubGlobal('window', { toy: { setContainerMode: vi.fn().mockRejectedValue(new Error()) }, screen: { orientation: { lock } } })
+    const { requestLandscape } = await import('./toy')
+    await requestLandscape()
+    expect(lock).toHaveBeenCalledWith('landscape')
+  })
+})
+
 describe('phone detection at startup', () => {
   const androidPhone = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/130 Mobile Safari/537.36'
   const desktop = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130 Safari/537.36'

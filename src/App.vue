@@ -31,6 +31,8 @@ import { formatCloudSaveFailure } from './game/cloudSave'
 import { cloudFailureNoticeDue } from './game/cloudDiagnostics'
 import { claimPhoneQualityPrompt, loadGraphicsQuality, saveGraphicsQuality, shouldCheckPhoneQuality } from './game/settings'
 import { isPhoneDevice } from './platform/toy'
+import { useLandscape } from './platform/useLandscape'
+import { Smartphone, RotateCw } from '@lucide/vue'
 import { loadTutorialProgress, saveTutorialProgress, type TutorialProgress } from './game/tutorial'
 import { createAudio } from './game/audio'
 import { FOLLOW_REWARD_CREDITS, useFollowReward } from './game/followReward'
@@ -124,6 +126,7 @@ const hover = ref<Position | null>(null)
 const hoverValid = ref(false)
 const placementPhase = ref<PlacementPhase>('none')
 const touchInput = ref(window.matchMedia('(pointer: coarse)').matches)
+const { mobile, blocked: portraitBlocked, insets, switching, manual, rotate } = useLandscape()
 const touchPlacing = computed(() => !!selection.value && (touchInput.value || placementPhase.value !== 'none'))
 const soundOn = ref(false)
 const audio = createAudio()
@@ -951,7 +954,7 @@ function preventGameContextMenu(event: MouseEvent) {
   event.preventDefault()
 }
 function keydown(event: KeyboardEvent) {
-  if (activeRaid.value || tutorialOpen.value) return
+  if (portraitBlocked.value || activeRaid.value || tutorialOpen.value) return
   if (event.key === 'Escape' && (dialog.value === 'qualityPrompt' || !checkingSave.value) && !savingFollowReward.value) {
     if (dialog.value) dismissDialog()
     else if (selection.value) cancelPlacement()
@@ -1008,13 +1011,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ winter: cold }" @contextmenu="preventGameContextMenu">
+  <div class="app-shell" :class="{ winter: cold }" :style="insets" :inert="portraitBlocked || undefined" @contextmenu="preventGameContextMenu">
     <main class="game-layout" :class="{ 'build-mode': buildOpen, 'decoration-mode': decorating }" :inert="modalOpen || tutorialOpen || !!activeRaid || undefined" @pointerdown.capture="touchInput = $event.pointerType === 'touch'">
       <section class="world-view" aria-label="避难所场景">
         <ShelterScene v-if="!waitingForQuality && !checkingSave" :key="sceneVersion" ref="sceneRef"
           :game="game" :selection="selection" :decoration="decorationSelection" :selected-uid="selectedInspection" :selected-pet-id="selectedPetId"
-          :moving-uid="movingUid" :rotation="rotation" :grid="grid" :quality="graphicsQuality" :interactive="!modalOpen && !tutorialOpen"
-          :suspended="!!activeRaid" :layer="sceneLayer" :floor="activeFloor" :community-winter="cold" :regions="surfaceRegions" :drag-mode="cameraDragMode"
+          :moving-uid="movingUid" :rotation="rotation" :grid="grid" :quality="graphicsQuality" :interactive="!portraitBlocked && !modalOpen && !tutorialOpen"
+          :suspended="portraitBlocked || !!activeRaid" :layer="sceneLayer" :floor="activeFloor" :community-winter="cold" :regions="surfaceRegions" :drag-mode="cameraDragMode"
           @hover="onHover" @place="place" @player-move="syncPlayerPosition" @inspect="inspect" @inspect-pet="inspectPet"
           @furniture-anchor="furnitureAnchor = $event" @pet-anchor="petAnchor = $event" @placement-phase="placementPhase = $event"
           @expand="expandAt" @select-decoration-target="selectDecorationTarget" @select-region="openSurfaceRegion" @region-markers="regionMarkers = $event" />
@@ -1149,7 +1152,7 @@ onBeforeUnmount(() => {
       </div>
       <nav class="game-dock" aria-label="主导航"><button v-for="item in nav" :key="item.id" :class="{ active: dialog === item.id || (item.id === 'build' && buildOpen) }" :data-tutorial="item.id" :aria-label="item.label" :aria-haspopup="item.id === 'build' ? undefined : 'dialog'" :aria-expanded="item.id === 'build' ? buildCatalogOpen : undefined" :aria-controls="item.id === 'build' ? 'build-catalog' : undefined" @click="setTab(item.id)"><GameIcon :name="item.icon" :size="23" /><span>{{ item.label }}</span><i v-if="item.id === 'people' && (game.survivors.length || game.pets.length)"></i></button></nav>
     </main>
-    <ExtractionGame v-if="activeRaid" :session="activeRaid" :companion="raidCompanion" :player-appearance="appearanceFor(game, 'player')" :quality="graphicsQuality" @companion-defeated="saveRaidCompanionDeath" @companion-revived="saveRaidCompanionRevival" @complete="completeRaid" />
+    <ExtractionGame v-if="activeRaid" :session="activeRaid" :companion="raidCompanion" :player-appearance="appearanceFor(game, 'player')" :quality="graphicsQuality" :mobile="mobile" :suspended="portraitBlocked" @companion-defeated="saveRaidCompanionDeath" @companion-revived="saveRaidCompanionRevival" @complete="completeRaid" />
     <TutorialGuide v-if="tutorialOpen" :step="tutorialProgress ?? 0" :cheat-mode="game.cheatMode" @change="tutorialProgress = $event" @close="tutorialProgress = null" />
     <div class="toast-stack" aria-live="polite"><TransitionGroup name="toast"><div v-for="toast in toasts" :key="toast.id" class="toast" :class="{ error: !toast.ok }"><GameIcon :name="toast.ok ? 'complete' : 'warning'" :size="17" />{{ toast.text }}</div></TransitionGroup></div>
     <Transition name="modal"><div v-if="modalOpen" class="modal-backdrop" :class="{ 'pet-discovery-backdrop': discoveringPet }" @pointerdown="beginBackdropClick" @pointercancel="backdropPressed = false" @click="dismissBackdrop"><section
@@ -1546,4 +1549,11 @@ onBeforeUnmount(() => {
       <template v-else-if="dialog === 'report' && game.lastReport"><button class="modal-close icon-button" aria-label="关闭结算" @click="dialog = null"><GameIcon name="close" /></button><span class="eyebrow">DAILY REPORT / DAY {{ game.lastReport.day }}</span><h2 id="modal-title">又守住了一天。</h2><div class="report-grid"><div><span>室温</span><strong>{{ game.lastReport.temperature }}°C</strong></div><div><span>存续 / 备灾补助</span><strong>+{{ game.lastReport.income }}</strong></div><div><span>口粮 / 饮水 / 燃料</span><strong>−{{ game.lastReport.food }} / −{{ game.lastReport.water }} / −{{ game.lastReport.fuel }}</strong></div><div><span>健康变化</span><strong>{{ signedChange(game.lastReport.health) }}</strong></div></div><div v-if="game.lastReport.production.length" class="production-report"><p v-for="p in game.lastReport.production" :key="p"><GameIcon name="leaf" :size="15" />{{ p }}</p></div><button class="primary-button full" @click="dialog = null">继续生活<GameIcon name="right" :size="17" /></button></template>
     </section></div></Transition>
   </div>
+  <section v-if="portraitBlocked" class="landscape-gate" role="dialog" aria-modal="true" aria-labelledby="rotate-title">
+    <div class="rotate-symbol" aria-hidden="true"><Smartphone :size="66" :stroke-width="1.3" /><RotateCw :size="26" /></div>
+    <h1 id="rotate-title">请横屏游玩</h1>
+    <p>{{ activeRaid ? '探索已暂停，切回横屏后继续。' : '极寒末世模拟器需要横向显示。' }}</p>
+    <button class="primary-button" :disabled="switching" @click="rotate"><RotateCw :size="18" />{{ switching ? '正在切换…' : '切换横屏' }}</button>
+    <small role="status">{{ manual ? '若未能切换，请关闭竖屏锁定，横放设备后重试。' : '也可以直接将设备横放' }}</small>
+  </section>
 </template>

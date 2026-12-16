@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GameIcon from './GameIcon.vue'
 import RaidJoystick from './RaidJoystick.vue'
 import RaidPauseMenu from './RaidPauseMenu.vue'
@@ -20,12 +20,12 @@ interface LootToast extends RaidLootItem {
   key: number
 }
 
-const props = defineProps<{ session: Parameters<typeof createRaid>[0]; companion?: Survivor; playerAppearance: CharacterAppearance; quality: GraphicsQuality }>()
+const props = defineProps<{ session: Parameters<typeof createRaid>[0]; companion?: Survivor; playerAppearance: CharacterAppearance; quality: GraphicsQuality; mobile: boolean; suspended: boolean }>()
 const emit = defineEmits<{ complete: [result: RaidResult]; companionDefeated: [canRescue: boolean]; companionRevived: [] }>()
 const state = createRaid(props.session, props.companion)
 const mapArea = ref<HTMLElement>()
 const minimapCanvas = ref<HTMLCanvasElement>()
-const coarse = ref(window.matchMedia('(pointer: coarse)').matches)
+const coarse = computed(() => props.mobile)
 const pauseScreen = ref<'guide' | 'menu' | null>(hasReadRaidGuide() ? null : 'guide')
 const sceneReady = ref(false)
 const sceneError = ref('')
@@ -98,6 +98,10 @@ const staminaPercent = computed(() => Math.max(0, Math.min(100, hud.value.stamin
 const keys = new Set<string>()
 const leftStick = { x: 0, y: 0 }
 const fireButtonPointer = ref<number | null>(null)
+const aimDial = ref<number | null>(null)
+let stickAim: number | undefined
+let fireStartX = 0
+let fireStartY = 0
 let raidView: Raid3D | undefined
 let mouseFire = false
 let firePulse = false
@@ -415,6 +419,8 @@ function syncHud() {
   h.nearby = !!nearTarget
   h.nearbyKind = nearTarget?.kind ?? null
   h.atExit = atExtraction(state)
+  if (!nearTarget) searchHeld = false
+  if (!h.atExit) extractHeld = false
   h.searchProgress = state.searchDuration > 0 ? state.searchProgress / state.searchDuration : 0
   h.extractionProgress = Math.min(1, state.extractionProgress / EXTRACT_DURATION)
   h.reviveProgress = Math.min(1, state.reviveProgress / REVIVE_DURATION)
@@ -473,7 +479,7 @@ function selectWeapon(weapon: RaidWeapon) {
   if (state.activeWeapon !== weapon) switchPulse = true
 }
 function keydown(event: KeyboardEvent) {
-  if (pauseScreen.value || ending || !sceneReady.value) return
+  if (props.suspended || pauseScreen.value || ending || !sceneReady.value) return
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes((event.target as HTMLElement).tagName)) return
   if (event.key === 'Escape') {
     event.preventDefault()
@@ -497,11 +503,24 @@ function startFireButton(event: PointerEvent) {
   const button = event.currentTarget as HTMLButtonElement
   button.setPointerCapture(event.pointerId)
   fireButtonPointer.value = event.pointerId
+  fireStartX = event.clientX
+  fireStartY = event.clientY
   fireButtonPulse = true
+}
+function aimFireButton(event: PointerEvent) {
+  if (event.pointerId !== fireButtonPointer.value) return
+  const x = event.clientX - fireStartX, y = event.clientY - fireStartY
+  if (Math.hypot(x, y) < 9) return
+  // Undo the vertical shortening of the isometric view before rotating to world axes.
+  const direction = screenVectorToWorld(x, y * Math.SQRT2)
+  stickAim = Math.atan2(direction.z, direction.x)
+  aimDial.value = Math.atan2(y, x)
 }
 function endFireButton(event: PointerEvent) {
   if (event.pointerId !== fireButtonPointer.value) return
   fireButtonPointer.value = null
+  stickAim = undefined
+  aimDial.value = null
   if (event.type !== 'pointerup') fireButtonPulse = false
 }
 function clickFireButton(event: MouseEvent) {
@@ -509,6 +528,8 @@ function clickFireButton(event: MouseEvent) {
   if (event.detail === 0 && !(event as PointerEvent).pointerType) fireButtonPulse = true
 }
 function clearFireButton() {
+  stickAim = undefined
+  aimDial.value = null
   fireButtonPointer.value = null
   fireButtonPulse = false
 }
@@ -561,13 +582,13 @@ function animate(now: number) {
   frame = requestAnimationFrame(animate)
   const dt = lastTime ? Math.min(.05, (now - lastTime) / 1000) : 0
   lastTime = now
-  if (!pauseScreen.value && !document.hidden && raidView) {
+  if (!props.suspended && !pauseScreen.value && !document.hidden && raidView) {
     let urgentHud = false
     if (!ending && dt > 0) {
       const horizontal = (keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0) + leftStick.x
       const vertical = (keys.has('s') ? 1 : 0) - (keys.has('w') ? 1 : 0) + leftStick.y
       const movement = screenVectorToWorld(horizontal, vertical)
-      const aimAngle = coarse.value ? undefined : raidView.aim()
+      const aimAngle = coarse.value ? stickAim : raidView.aim()
       if (switchPulse || !isFirearm(state.activeWeapon) || state.ammo <= 0) clearFireButton()
       if (!state.defibrillatorReady || !state.companion || state.companion.hp > 0) clearReviveHold()
       stepRaid(state, {
@@ -584,7 +605,7 @@ function animate(now: number) {
         heal: healPulse,
         revive: reviveHeld || keys.has('v'),
         dodge: dodgePulse,
-        sprint: keys.has('shift'),
+        sprint: keys.has('shift') || (coarse.value && Math.hypot(leftStick.x, leftStick.y) > .94),
         switchWeapon: switchPulse,
         reload: reloadPulse,
       }, dt)
@@ -614,6 +635,11 @@ function animate(now: number) {
 
 function resize() { refreshMapBounds(); raidView?.resize() }
 function visibilityChange() { lastTime = 0; clearInput() }
+watch(() => props.suspended, suspended => {
+  visibilityChange()
+  pointerLeave()
+  if (!suspended) void nextTick(resize)
+}, { flush: 'sync' })
 function pause() {
   if (ending || !sceneReady.value) return
   pauseScreen.value = 'menu'
@@ -688,7 +714,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="raid-screen raid-immersive" :class="{ 'raid-mobile': coarse, 'is-firing': attackPulse === 'shot', 'is-swinging': attackPulse === 'melee', 'is-hurt': hurtPulse }" :style="{ '--shot-bloom': shotBloom }" :aria-label="`${location.name}三维搜打撤探索`">
-    <div ref="mapArea" class="raid-map-area" tabindex="-1" :aria-label="coarse ? `${location.name}探索地图，左摇杆移动和转向，靠近物资箱、倒地伙伴或撤离点时长按对应按钮。` : `斜45度三维等距探索地图。WASD移动，Shift冲刺，右键/C翻滚闪避，鼠标瞄准，左键攻击，${carriedGun && hud.ammo > 0 ? '滚轮/1/2切武器，' : ''}E搜刮，F撤离，Q使用急救包。${hud.defibrillatorReady ? '靠近倒地伙伴后按住V救援。' : ''}`" @pointermove="updateMouseAim" @pointerdown="pointerDown" @pointerup="pointerUp" @pointercancel="pointerUp" @pointerleave="pointerLeave" @wheel="onWheel" @contextmenu.prevent>
+    <div ref="mapArea" class="raid-map-area" tabindex="-1" :aria-label="coarse ? `${location.name}探索地图，左摇杆移动，推到底冲刺，拖动开火键瞄准，靠近物资箱、倒地伙伴或撤离点时长按对应按钮。` : `斜45度三维等距探索地图。WASD移动，Shift冲刺，右键/C翻滚闪避，鼠标瞄准，左键攻击，${carriedGun && hud.ammo > 0 ? '滚轮/1/2切武器，' : ''}E搜刮，F撤离，Q使用急救包。${hud.defibrillatorReady ? '靠近倒地伙伴后按住V救援。' : ''}`" @pointermove="updateMouseAim" @pointerdown="pointerDown" @pointerup="pointerUp" @pointercancel="pointerUp" @pointerleave="pointerLeave" @wheel="onWheel" @contextmenu.prevent>
       <div v-if="!sceneReady && !sceneError" class="raid-scene-loading" role="status"><span></span><strong>正在进入{{ location.name }}</strong><small>构建三维战术区域与动态特效</small></div>
       <div v-if="sceneError" class="raid-scene-loading error" role="alert"><GameIcon name="warning" :size="28" /><strong>三维区域加载失败</strong><small>{{ sceneError }}</small><button class="danger-button" @click="abandon">返回避难所</button></div>
       <div class="raid-cinema-grain"></div>
@@ -803,15 +829,15 @@ onBeforeUnmount(() => {
       <div v-if="!coarse" class="raid-keyboard-hint"><span><b>WASD</b> 移动</span><span><b>Shift</b> 冲刺</span><span><b>右键/C</b> 翻滚</span><span><b>左键</b> 攻击</span><span v-if="carriedGun && hud.ammo > 0"><b>1/2</b> 切武器</span><span v-if="carriedGun && hud.ammo > 0"><b>R</b> 换弹</span><span><b>E</b> 搜刮</span><span><b>F</b> 撤离</span><span><b>Q</b> 急救</span><span v-if="hud.defibrillatorReady"><b>V</b> 长按救援</span></div>
     </div>
 
-    <section v-if="coarse" class="raid-control-panel" aria-label="手机操作面板" data-testid="mobile-controls">
+    <section v-if="coarse && !suspended && !pauseScreen" class="raid-control-panel" aria-label="手机操作面板" data-testid="mobile-controls">
       <RaidJoystick label="左摇杆移动" @change="leftStick.x = $event.x; leftStick.y = $event.y" />
       <div class="raid-mobile-actions">
         <div class="raid-mobile-row">
           <button class="raid-dodge-button" :disabled="!hud.dodgeReady" aria-label="翻滚闪避" @pointerdown.prevent="triggerDodge"><GameIcon name="wind" :size="17" /><span>翻滚</span></button>
           <button class="raid-aid-button" :disabled="!hud.firstAid || hud.hp >= hud.maxHp" aria-label="使用急救包" @click="triggerHeal"><GameIcon name="firstAid" :size="17" /><small>{{ hud.firstAid }}</small></button>
         </div>
-        <button v-if="canReload && carriedGun" class="raid-switch-button reload" @click="triggerReload"><GameIcon :name="carriedGun.ammo" :size="14" /><span>换弹 ({{ hud.magAmmo }}/{{ hud.reserveAmmo }})</span></button>
-        <button v-if="carriedGun && hud.ammo > 0" class="raid-switch-button" @click="selectWeapon(gunAvailable ? meleeSlot : carriedWeapon)"><GameIcon :name="gunAvailable ? meleeSlot : carriedWeapon" :size="14" /><span>{{ gunAvailable ? (meleeSlot === 'axe' ? '切消防斧' : '收枪') : `切${carriedGun.name}(${hud.magAmmo}/${hud.reserveAmmo})` }}</span></button>
+        <button v-if="canReload && carriedGun" class="raid-switch-button reload" @click="triggerReload"><GameIcon :name="carriedGun.ammo" :size="14" /><span>换弹</span></button>
+        <button v-if="carriedGun && hud.ammo > 0" class="raid-switch-button" @click="selectWeapon(gunAvailable ? meleeSlot : carriedWeapon)"><GameIcon :name="gunAvailable ? meleeSlot : carriedWeapon" :size="14" /><span>{{ gunAvailable ? '近战' : '切枪' }}</span></button>
         <button
           v-if="hud.defibrillatorReady && !hud.companionHp && (hud.canRevive || (!hud.nearby && !hud.atExit))"
           type="button"
@@ -828,17 +854,17 @@ onBeforeUnmount(() => {
           @lostpointercapture="endReviveHold"
           @contextmenu.prevent
         ><GameIcon name="defibrillator" :size="18" /><span>{{ hud.canRevive ? (hud.reviveProgress > 0 ? `救援中 ${Math.round(hud.reviveProgress * 100)}%` : '按住救援') : '靠近倒地伙伴' }}</span></button>
-        <button v-if="hud.nearby" class="raid-context-button search" data-testid="search-button" @pointerdown.prevent="hold('search', true)" @pointerup="hold('search', false)" @pointercancel="hold('search', false)"><GameIcon name="search" :size="18" /><span>{{ hud.nearbyKind === 'corpse' ? '搜刮敌人' : '按住搜刮' }}</span></button>
-        <button v-if="hud.atExit" class="raid-context-button extract" data-testid="extract-button" @pointerdown.prevent="hold('extract', true)" @pointerup="hold('extract', false)" @pointercancel="hold('extract', false)"><GameIcon name="extract" :size="18" /><span>按住撤离</span></button>
-        <small v-else-if="!hud.nearby && !(hud.defibrillatorReady && !hud.companionHp)" class="raid-mobile-tip">返回绿色信标撤离</small>
+        <button v-if="hud.nearby" class="raid-context-button search" data-testid="search-button" @pointerdown.prevent="hold('search', true)" @pointerup="hold('search', false)" @pointercancel="hold('search', false)" @lostpointercapture="hold('search', false)"><GameIcon name="search" :size="18" /><span>{{ hud.nearbyKind === 'corpse' ? '搜刮敌人' : '按住搜刮' }}</span></button>
+        <button v-if="hud.atExit" class="raid-context-button extract" data-testid="extract-button" @pointerdown.prevent="hold('extract', true)" @pointerup="hold('extract', false)" @pointercancel="hold('extract', false)" @lostpointercapture="hold('extract', false)"><GameIcon name="extract" :size="18" /><span>按住撤离</span></button>
       </div>
-      <button v-if="gunAvailable" type="button" class="raid-attack-button" :class="{ pressed: fireButtonPointer !== null }" :disabled="!sceneReady" data-testid="fire-button" aria-label="朝当前方向开火"
-        @pointerdown.prevent="startFireButton" @pointerup="endFireButton" @pointercancel="endFireButton" @lostpointercapture="endFireButton" @click="clickFireButton" @keydown.space.stop @contextmenu.prevent>
-        <GameIcon name="weapon" :size="30" /><span>开火</span>
+      <button v-if="gunAvailable" type="button" class="raid-attack-button" :class="{ pressed: fireButtonPointer !== null }" :disabled="!sceneReady" data-testid="fire-button" aria-label="点按开火，按住拖动瞄准"
+        @pointerdown.prevent="startFireButton" @pointermove="aimFireButton" @pointerup="endFireButton" @pointercancel="endFireButton" @lostpointercapture="endFireButton" @click="clickFireButton" @keydown.space.stop @contextmenu.prevent>
+        <i v-if="aimDial !== null" class="raid-aim-dial" :style="{ transform: `rotate(${aimDial}rad)` }"></i>
+        <GameIcon name="weapon" :size="25" /><span>开火</span>
         <small v-if="hitmarker" class="raid-hit-confirmation" :class="hitmarker">{{ hitLabel }}</small>
       </button>
-      <button v-else class="raid-attack-button melee" data-testid="melee-button" :aria-label="meleeSlot === 'axe' ? '挥斧攻击，自动锁定最近敌人' : '空手出拳，自动锁定最近敌人'" @pointerdown.prevent="meleeHeld = true; meleePulse = true" @pointerup="meleeHeld = false" @pointercancel="meleeHeld = false"><GameIcon :name="meleeSlot" :size="30" /><span>{{ meleeSlot === 'axe' ? '挥斧' : '出拳' }}</span><small :class="hitmarker ? ['raid-hit-confirmation', hitmarker] : ''">{{ hitmarker ? hitLabel : '自动锁定' }}</small></button>
+      <button v-else class="raid-attack-button melee" data-testid="melee-button" :aria-label="meleeSlot === 'axe' ? '挥斧攻击，自动锁定最近敌人' : '空手出拳，自动锁定最近敌人'" @pointerdown.prevent="meleeHeld = true; meleePulse = true" @pointerup="meleeHeld = false" @pointercancel="meleeHeld = false" @lostpointercapture="meleeHeld = false"><GameIcon :name="meleeSlot" :size="30" /><span>{{ meleeSlot === 'axe' ? '挥斧' : '出拳' }}</span><small :class="hitmarker ? ['raid-hit-confirmation', hitmarker] : ''">{{ hitmarker ? hitLabel : '自动锁定' }}</small></button>
     </section>
-    <RaidPauseMenu v-if="sceneReady && pauseScreen" :initial-page="pauseScreen" :duration="state.session.duration" :touch="coarse" :weapon="gunAvailable ? hud.activeWeapon : meleeSlot" :has-firearm="!!carriedGun" :aim-assist="aimAssistEnabled" @resume="resume" @abandon="abandon" @toggle-aim-assist="toggleAimAssist" />
+    <RaidPauseMenu v-if="sceneReady && pauseScreen && !suspended" :initial-page="pauseScreen" :duration="state.session.duration" :touch="coarse" :weapon="gunAvailable ? hud.activeWeapon : meleeSlot" :has-firearm="!!carriedGun" :aim-assist="aimAssistEnabled" @resume="resume" @abandon="abandon" @toggle-aim-assist="toggleAimAssist" />
   </section>
 </template>

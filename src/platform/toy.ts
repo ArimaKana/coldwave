@@ -16,9 +16,18 @@ export interface ToyCloudStorage {
   setCloudStorage(items: Record<string, string>): Promise<void>
 }
 
+export interface ToyContainerState {
+  deviceType: 'phone' | 'tablet' | 'desktop' | 'unknown'
+  orientation?: 'portrait' | 'landscape'
+  viewport?: { width: number; height: number }
+  safeArea?: { top: number; right: number; bottom: number; left: number }
+}
+
 interface ToySdk extends Partial<ToyCloudStorage> {
   getAuthorRelation?(): Promise<AuthorRelationResponse>
-  getContainerState?(): Promise<{ deviceType: 'phone' | 'tablet' | 'desktop' | 'unknown' }>
+  getContainerState?(): Promise<ToyContainerState>
+  onContainerChange?(listener: (state: ToyContainerState) => void): () => void
+  setContainerMode?(options: { orientation: 'landscape'; immersive: boolean }): Promise<void>
 }
 
 declare global {
@@ -64,19 +73,78 @@ async function getHostedToySdk(): Promise<ToySdk | undefined> {
   if (/(^|\.)(bilibili\.com|bilibilitoy\.com|bebox\.net)$/i.test(window.location?.hostname ?? '')) return loadToySdk()
 }
 
-export async function isPhoneDevice(): Promise<boolean> {
+export async function readToyContainer(): Promise<ToyContainerState | undefined> {
   try {
-    const state = await withTimeout(
+    return await withTimeout(
       getHostedToySdk().then(sdk => sdk?.getContainerState?.()),
       new Error('设备检测超时。'), 1500,
     )
-    if (state?.deviceType === 'phone') return true
-    if (state?.deviceType === 'desktop' || state?.deviceType === 'tablet') return false
   } catch { /* Standalone browsers and older Toy hosts can use the browser signals below. */ }
+}
 
+export async function isPhoneDevice(): Promise<boolean> {
+  const state = await readToyContainer()
+  if (state?.deviceType === 'phone') return true
+  if (state?.deviceType === 'desktop' || state?.deviceType === 'tablet') return false
+  return browserPhone()
+}
+
+function browserPhone() {
   const { userAgent, userAgentData } = navigator as Navigator & { userAgentData?: { mobile: boolean } }
   if (/\b(iPad|Tablet)\b/i.test(userAgent)) return false
   return userAgentData?.mobile === true || /\b(iPhone|iPod|Windows Phone)\b|(?:Android|HarmonyOS|OpenHarmony).*\bMobile\b/i.test(userAgent)
+}
+
+export function mobileDevice(state?: ToyContainerState) {
+  if (state && state.deviceType !== 'unknown') return state.deviceType === 'phone' || state.deviceType === 'tablet'
+  return browserPhone() || /iPad|Android|Tablet|HarmonyOS/i.test(navigator.userAgent) ||
+    (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)) ||
+    window.matchMedia('(pointer: coarse)').matches
+}
+
+export function requiresLandscape(state: ToyContainerState | undefined, width: number, height: number) {
+  if (!mobileDevice(state)) return false
+  // A mode request can resolve before the webview has finished rotating.
+  if (width <= height) return true
+  if (state?.orientation) return state.orientation === 'portrait'
+  const viewport = state?.viewport
+  return !!viewport && viewport.width > 0 && viewport.width <= viewport.height
+}
+
+export async function requestLandscape() {
+  const sdk = window.toy ?? await getHostedToySdk().catch(() => undefined)
+  if (sdk?.setContainerMode) {
+    try {
+      await withTimeout(sdk.setContainerMode({ orientation: 'landscape', immersive: true }), new Error('切换超时'), 4000)
+      return
+    } catch { /* The web version of the SDK reports unsupported. */ }
+  }
+  const orientation = window.screen?.orientation as (ScreenOrientation & { lock?(mode: 'landscape'): Promise<void> }) | undefined
+  if (!orientation?.lock) throw new Error('请手动旋转屏幕')
+  if (!document.fullscreenElement && document.fullscreenEnabled) await document.documentElement.requestFullscreen()
+  await orientation.lock('landscape')
+}
+
+export function observeToyContainer(changed: (state: ToyContainerState) => void) {
+  let disposed = false
+  let unsubscribe: (() => void) | undefined
+  let revision = 0
+  const apply = (state: ToyContainerState) => {
+    if (disposed) return
+    revision++
+    changed(state)
+  }
+  async function refresh() {
+    const started = ++revision
+    const state = await readToyContainer()
+    if (state && started === revision) apply(state)
+  }
+  void getHostedToySdk().then(sdk => {
+    if (disposed || !sdk) return
+    try { unsubscribe = sdk.onContainerChange?.(apply) } catch { /* Older web hosts only support polling. */ }
+    void refresh()
+  }).catch(() => { /* No SDK. Browser orientation events remain active. */ })
+  return { refresh, dispose() { disposed = true; unsubscribe?.() } }
 }
 
 export async function getToyCloudStorage(): Promise<ToyCloudStorage | undefined> {

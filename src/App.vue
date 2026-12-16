@@ -1043,7 +1043,13 @@ onBeforeUnmount(() => {
       </section>
       <header class="hud-top" aria-label="游戏数值栏">
         <section class="command-panel" aria-label="日期天气与避难所状态">
-          <div class="day-capsule"><div class="day-mark"><GameIcon :name="weather.icon" :size="23" /></div><div><strong>第 {{ String(game.day).padStart(2, '0') }} 天 <span>{{ weather.name }} {{ outside }}°</span></strong><small>{{ game.cheatMode ? '作弊模式 · ' : '' }}{{ cold ? `寒潮第 ${winterDay(game)} 天` : `灾变倒计时 ${8 - game.day} 天` }}</small></div></div>
+          <div class="day-capsule">
+            <div class="day-mark"><GameIcon :name="weather.icon" :size="23" /></div>
+            <div>
+              <strong>第 {{ String(game.day).padStart(2, '0') }} 天 <span>{{ weather.name }} {{ outside }}°</span></strong>
+              <small>{{ game.cheatMode ? '作弊模式 · ' : '' }}{{ cold ? `寒潮第 ${winterDay(game)} 天` : `灾变倒计时 ${8 - game.day} 天` }}</small>
+            </div>
+          </div>
           <button class="status-capsule" data-tutorial="status" aria-label="查看避难所状态" @click="setTab('shelter')"><span class="status-caption"><i :class="{ warning: inside < 8 || game.health < 35 || power.used < power.demand || power.darkRooms.length > 0 }"></i>{{ power.gridSource ? POWER_REASON[power.gridSource] : `供电 ${power.used} / ${power.demand}W` }}</span><span class="status-values"><span :class="{ danger: game.health < 35 }"><GameIcon name="health" :size="14" />{{ game.health }}</span><span :class="{ danger: inside < 8 }"><GameIcon name="temperature" :size="14" />{{ inside }}°</span></span></button>
         </section>
         <div class="resource-capsule" aria-label="物资、余额与行动"><button v-for="r in RESOURCE_DEFS" :key="r.id" :aria-label="`${r.name} ${compactCount(availableResource(game, r.id))}，查看仓库`" :title="r.name" @click="setTab('stock')"><GameIcon :name="r.icon" :size="17" /><strong>{{ compactCount(availableResource(game, r.id)) }}</strong></button><span class="capsule-divider"></span><button class="credit-count" :aria-label="`${compactCount(credits)} 回响，打开商店`" title="回响" @click="setTab('shop')"><GameIcon name="credits" :size="17" /><strong>{{ compactCount(credits) }}</strong></button><button class="action-counter" :aria-label="game.cheatMode ? '行动次数无限，查看今日行动' : '查看今日行动'" aria-haspopup="dialog" :title="game.cheatMode ? '行动次数无限' : '行动力'" @click="openActions"><GameIcon name="action" :size="16" /><span>{{ compactCount(actions) }}<small v-if="!game.cheatMode"> / {{ actionLimit }}</small></span></button></div>

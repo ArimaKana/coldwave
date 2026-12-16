@@ -199,27 +199,40 @@ button, strong { font-variant-numeric: tabular-nums; }
   .status-values { gap: 10px; }
   .resource-capsule button { gap: 3px; padding-inline: 3px; font-size: 10px; }
 }
-@media (orientation: landscape) and (min-width: 900px) {
-  .hud-top { flex-direction: row; align-items: center; gap: 24px; padding: calc(var(--safe-top) + 8px) max(16px, var(--safe-right)) 8px max(16px, var(--safe-left)); }
-  .command-panel { flex-shrink: 0; gap: 20px; padding: 0; }
-  .day-capsule { max-width: 240px; }
-  .resource-capsule { margin-left: auto; border-top: 0; border-left: 1px solid var(--line); padding: 0 0 0 16px; }
+@media (orientation: landscape) {
+  .hud-top {
+    --bar-height: clamp(32px, 7.5dvh, 42px);
+    --bar-gap: clamp(6px, 1.3vw, 18px);
+    flex-direction: row; align-items: center; gap: var(--bar-gap);
+    padding: var(--safe-top) max(var(--bar-gap), var(--safe-right)) 0 max(var(--bar-gap), var(--safe-left));
+  }
+  .command-panel, .day-capsule > div:last-child, .status-capsule { display: flex; align-items: center; gap: var(--bar-gap); }
+  .command-panel { flex-shrink: 0; padding: 0; }
+  .day-mark { width: 24px; height: 24px; border: 0; background: transparent; }
+  .day-capsule small { margin: 0; font-size: 10px; color: #93afc7; }
+  .day-capsule strong span { font-size: 11px; }
+  .status-capsule { width: auto; min-height: var(--bar-height); padding: 0 0 0 var(--bar-gap); white-space: nowrap; }
+  .status-values { margin: 0; gap: var(--bar-gap); }
+  .status-values > span { font-size: 12px; }
+  .resource-capsule { flex: 1; border-top: 0; border-left: 1px solid var(--line); padding: 0 0 0 var(--bar-gap); }
+  .resource-capsule button { min-height: var(--bar-height); flex: 1 0 auto; }
+  .capsule-divider { margin: 0 var(--bar-gap); }
+}
+@media (orientation: landscape) and (max-width: 1024px) {
+  .day-mark, .status-caption { display: none; }
+  .day-capsule strong { font-size: 12px; }
+  .day-capsule strong span { margin-left: 4px; }
+  .resource-capsule button { padding-inline: 3px; gap: 3px; }
+  .resource-capsule button svg { width: 14px; height: 14px; }
+}
+@media (orientation: landscape) and (max-width: 749px) {
+  .hud-top { --bar-gap: 6px; }
+  .day-capsule small { display: none; }
+  .status-values > span, .resource-capsule button { font-size: 11px; gap: 2px; }
+  .resource-capsule button { padding-inline: 2px; }
+  .capsule-divider { margin: 0 2px; }
 }
 @media (orientation: landscape) and (max-height: 550px) {
-  .hud-top { flex-direction: row; align-items: center; gap: 10px; padding: calc(var(--safe-top) + 4px) max(8px, var(--safe-right)) 4px max(8px, var(--safe-left)); }
-  .command-panel { flex-shrink: 0; gap: 8px; padding: 0; }
-  .day-mark, .status-caption { display: none; }
-  .day-capsule { max-width: 115px; }
-  .day-capsule strong { font-size: 11px; }
-  .day-capsule strong span { display: block; margin: 2px 0 0; font-size: 9px; }
-  .day-capsule small { margin-top: 2px; font-size: 8px; }
-  .status-capsule { width: 118px; padding-left: 8px; }
-  .status-values { gap: 10px; margin: 0; }
-  .status-values > span { font-size: 10px; gap: 3px; }
-  .status-values svg { width: 12px; height: 12px; }
-  .resource-capsule { flex: 1; border-top: 0; border-left: 1px solid var(--line); padding: 0 0 0 6px; }
-  .resource-capsule button { min-height: 44px; padding-inline: 4px; font-size: 10px; gap: 3px; }
-  .resource-capsule button svg { width: 13px; height: 13px; }
   .scene-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
   .scene-actions { grid-column: 2; grid-row: 1; }
 }

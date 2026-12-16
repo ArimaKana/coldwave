@@ -3,7 +3,7 @@ import * as Model from './model'
 import type { Viewport } from './galacean/viewport'
 import type { RaidPalette } from './raidModels'
 import type { RaidEvent, RaidLootItem, RaidState } from '../game/raid'
-import { EXTRACTION_POINT, MELEE_ATTACKS, RAID_MUZZLE_OFFSET, RAID_SHOT_HEIGHT, raiderShotRange, raiderWeapon, shotPathDistance } from '../game/raid'
+import { EXTRACTION_POINT, MELEE_ATTACKS, RAID_MUZZLE_OFFSET, RAID_SHOT_HEIGHT, raiderShotRange, raiderWeapon, shotPathDistance, slamRadius } from '../game/raid'
 import { isPointVisible } from '../game/raidFog'
 import { FIREARMS, isFirearm } from '../game/firearms'
 import { GUNFIRE } from './raidGunfire'
@@ -49,7 +49,7 @@ interface EnemyTelegraphView {
   slamFill: Model.Mesh
 }
 
-function makeSpriteTexture(kind: 'glow' | 'smoke' | 'ring' | 'slash' | 'cross' | 'footprint' | 'danger' | 'dash') {
+function makeSpriteTexture(kind: 'glow' | 'smoke' | 'ring' | 'slash' | 'cross' | 'footprint' | 'danger' | 'dash' | 'fracture') {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 128
   const ctx = canvas.getContext('2d')!
@@ -70,6 +70,31 @@ function makeSpriteTexture(kind: 'glow' | 'smoke' | 'ring' | 'slash' | 'cross' |
       g.addColorStop(1, 'rgba(240,248,252,0)')
       ctx.fillStyle = g
       ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill()
+    }
+  } else if (kind === 'fracture') {
+    ctx.translate(64, 64)
+    const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 62)
+    glow.addColorStop(0, '#c9ffffce')
+    glow.addColorStop(.53, '#52caff70')
+    glow.addColorStop(1, '#27bfff00')
+    ctx.fillStyle = glow
+    ctx.fillRect(-64, -64, 128, 128)
+    ctx.strokeStyle = '#dfffff'
+    ctx.shadowColor = '#84efff'
+    ctx.shadowBlur = 4
+    for (let i = 0; i < 11; i++) {
+      ctx.rotate(.57)
+      const bend = i % 2 ? -1 : 1
+      ctx.lineWidth = i % 3 ? 1.2 : 2.2
+      ctx.beginPath()
+      ctx.moveTo(3, 0)
+      ctx.lineTo(22, 5 * bend)
+      ctx.lineTo(31, -2 * bend)
+      ctx.lineTo(49 + i % 4 * 4, 5 * bend)
+      ctx.moveTo(22, 5 * bend)
+      ctx.lineTo(29, 14 * bend)
+      ctx.lineTo(44, 17 * bend)
+      ctx.stroke()
     }
   } else if (kind === 'danger') {
     ctx.translate(64, 64)
@@ -150,6 +175,7 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
     smoke: makeSpriteTexture('smoke'),
     ring: makeSpriteTexture('ring'),
     danger: makeSpriteTexture('danger'),
+    fracture: makeSpriteTexture('fracture'),
     dash: makeSpriteTexture('dash'),
     slash: makeSpriteTexture('slash'),
     cross: makeSpriteTexture('cross'),
@@ -184,6 +210,7 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
   const mRingAmber = unlit({ map: textures.ring, color: '#f5a64a', transparent: true, opacity: .75, doubleSided: true })
   const mRingRed = unlit({ map: textures.ring, color: '#eb4d3d', transparent: true, opacity: .78, doubleSided: true })
   const mRingCyan = unlit({ map: textures.ring, color: '#58cce8', transparent: true, opacity: .7, doubleSided: true })
+  const mFracture = unlit({ map: textures.fracture, transparent: true, additive: true, opacity: .86, doubleSided: true })
   const mRingGreen = unlit({ map: textures.ring, color: '#2ce08e', transparent: true, opacity: .85, doubleSided: true })
   const mSlash = unlit({ map: textures.slash, color: '#20c8ff', transparent: true, opacity: .94, doubleSided: true })
   const mSlashHot = unlit({ map: textures.slash, color: '#ffffff', transparent: true, opacity: .96, additive: true, doubleSided: true })
@@ -198,6 +225,8 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
   const gPlane = Model.plane(1, 1)
   const gSpark = Model.octahedron(.034)
   const gShard = Model.box(.044, .044, .09)
+  const gSpire = Model.cone(.24, 1.75, 5)
+  const glacialIce = palette.surface('#6acbea', .25)
   const gShell = Model.cylinder(.022, .022, .078, 8)
   const gOrb = Model.octahedron(.13)
   const gTracer = Model.cylinder(.012, .012, 1, 6)
@@ -223,6 +252,7 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
     new Model.Mesh(gBolt, mMuzzleWhite),
     new Model.Mesh(gSpark, mSparkGold),
     new Model.Mesh(gShard, mSparkIce),
+    new Model.Mesh(gSpire, glacialIce),
     new Model.Mesh(gSpark, mSparkRed),
     new Model.Mesh(gSpark, mSparkCrit),
     ...[mFireCore, mFireGlow, mSmokeLight, mGunSmoke, mSmokeDark, mRingAmber, mRingRed, mScorch].map(mat => new Model.Mesh(gPlane, mat)),
@@ -712,6 +742,31 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
     blastLight.entity.transform.position = _vLight
   }
 
+  function spawnFrost(x: number, z: number, radius: number, shatter = false) {
+    spawnRing(x, .055, z, mFracture, radius * 1.6, radius * 2.1, .39)
+    spawnRing(x, .07, z, shatter ? mRingAmber : mRingCyan, .4, radius * 2.4, .42)
+    spawnRing(x, .14, z, mRingCyan, .25, radius * 1.65, .26)
+    spawnSparks(x, .44, z, shatter ? 24 : 10, shatter ? mSparkGold : mSparkIce, shatter ? 6.8 : 4.8)
+    const count = shatter ? 16 : 10
+    for (let i = 0; i < count; i++) {
+      const angle = i * Math.PI * 2 / count
+      const dx = Math.cos(angle), dz = Math.sin(angle)
+      const offset = radius * (i % 2 ? .78 : .51)
+      const node = acquireMesh(gSpire, i % 3 ? glacialIce : mSparkIce)
+      node.position.set(x + dx * offset, -.58, z + dz * offset)
+      node.rotation.set(dz * .42, angle, -dx * .42)
+      const life = shatter ? .68 : .48
+      addParticle({
+        node, poolKeyGeom: gSpire, poolKeyMat: i % 3 ? glacialIce : mSparkIce,
+        vx: dx * .35, vy: shatter ? 10 : 8 + (i % 2) * 1.5, vz: dz * .35,
+        gravity: shatter ? 30 : 38, drag: 1, bounce: false, life, maxLife: life,
+        startScale: shatter ? .86 : 1.15, endScale: .32,
+        spinX: shatter ? dz * 6 : 0, spinZ: shatter ? -dx * 6 : 0, spinY: 0,
+      })
+      if (i % 2) spawnSmoke(x + dx * offset, .2, z + dz * offset, dx * 2, .66, dz * 2, .4, 1.3, .43)
+    }
+  }
+
   function spawnSlam(x: number, z: number, radius: number) {
     spawnRing(x, .08, z, mRingRed, .4, radius * 2.1, .38)
     spawnRing(x, .11, z, mRingAmber, .25, radius * 1.65, .28)
@@ -863,24 +918,46 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
     }
   }
 
+  function warnCircle(id: number, x: number, z: number, radius: number, frac: number) {
+    activeTelegraphIds.add(id)
+    const view = ensureTelegraph(id)
+    view.root.visible = true
+    view.laser.visible = view.lunge.visible = false
+    view.slamOuter.visible = view.slamFill.visible = true
+    const diam = radius * 128 / 62
+    view.slamOuter.position.set(x, .048, z)
+    view.slamOuter.scale.fill(diam)
+    view.slamFill.position.set(x, .044, z)
+    view.slamFill.scale.fill(Math.max(.2, diam * frac))
+  }
+
   function updateTelegraphsAndProjectiles(state: RaidState, elapsed: number) {
     activeTelegraphIds.clear()
     for (const enemy of state.enemies) {
-      if (enemy.hp <= 0 || enemy.aiState !== 'telegraph' || !isPointVisible(state.fog, enemy.x, enemy.z)) {
-        const existing = telegraphs.get(enemy.id)
-        if (existing) existing.root.visible = false
+      if (enemy.hp <= 0 || enemy.aiState !== 'telegraph') continue
+      const dur = Math.max(.1, enemy.telegraphDuration ?? .5)
+      const frac = 1 - Math.max(0, (enemy.stateTimer ?? 0) / dur)
+      // Warn at the target even when the caster leaves the player's vision.
+      if (enemy.telegraphKind === 'frost' && enemy.frostZones) {
+        enemy.frostZones.forEach(({ x, z, radius }, i) => {
+          if (isPointVisible(state.fog, x, z) || Math.hypot(x - state.player.x, z - state.player.z) <= radius + 1) {
+            warnCircle(-(enemy.id * 3 + i), x, z, radius, frac)
+          }
+        })
+        continue
+      }
+      if (!isPointVisible(state.fog, enemy.x, enemy.z)) continue
+      if (enemy.telegraphKind === 'slam') {
+        warnCircle(enemy.id, enemy.x, enemy.z, slamRadius(enemy), frac)
         continue
       }
       activeTelegraphIds.add(enemy.id)
       const view = ensureTelegraph(enemy.id)
       view.root.visible = true
-      const dur = Math.max(.1, enemy.telegraphDuration ?? .5)
-      const frac = 1 - Math.max(0, (enemy.stateTimer ?? 0) / dur)
       const a = enemy.telegraphAngle ?? enemy.angle
       view.laser.visible = enemy.telegraphKind === 'aim'
       view.lunge.visible = enemy.telegraphKind === 'lunge' || enemy.telegraphKind === 'strike'
-      view.slamOuter.visible = enemy.telegraphKind === 'slam'
-      view.slamFill.visible = enemy.telegraphKind === 'slam'
+      view.slamOuter.visible = view.slamFill.visible = false
 
       const weapon = raiderWeapon(enemy)
       if (enemy.telegraphKind === 'aim' && isFirearm(weapon)) {
@@ -897,12 +974,6 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
         view.lunge.position.set(enemy.x + Math.cos(a) * center, .045, enemy.z + Math.sin(a) * center)
         view.lunge.rotation.set(-Math.PI / 2, 0, -a)
         view.lunge.scale.set(len, (strike && weapon === 'axe' ? .9 : .55) + frac * .28, 1)
-      } else if (enemy.telegraphKind === 'slam') {
-        const diam = (enemy.elite ? 3.25 : 3.0) * 128 / 62
-        view.slamOuter.position.set(enemy.x, .048, enemy.z)
-        view.slamOuter.scale.fill(diam)
-        view.slamFill.position.set(enemy.x, .044, enemy.z)
-        view.slamFill.scale.fill(Math.max(.2, diam * frac))
       }
     }
     for (const [id, view] of telegraphs) if (!activeTelegraphIds.has(id)) view.root.visible = false
@@ -1050,6 +1121,7 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
     spawnDodge,
     spawnCounter,
     spawnExplosion,
+    spawnFrost,
     spawnSlam,
     spawnLootBurst,
     spawnRevivePulse,

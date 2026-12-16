@@ -1289,6 +1289,130 @@ describe('real-time raid simulation', () => {
     expect(raid.barrels[0]?.exploded).toBe(true)
   })
 
+  it.each(SURFACE_LOCATIONS)('offers one reachable optional boss in $name, even after the hunter wave', location => {
+    const raid = createRaid({ ...session(), locationId: location.id })
+    expect(raid.enemies.some(e => e.boss)).toBe(false)
+    const caches = raid.containers.filter(c => c.bossCache)
+    expect(caches).toHaveLength(1)
+    expect(raid.containers.some(c => c.kind === 'safe' && !c.bossCache)).toBe(true)
+    raid.elapsed = 52
+    stepRaid(raid, idle, .05)
+    const count = raid.enemies.length
+    const cache = caches[0]!
+    Object.assign(raid.player, { x: cache.x - 1.1, z: cache.z })
+    for (let i = 0; i < 11; i++) stepRaid(raid, { ...idle, search: true }, .1)
+    expect(cache.opened).toBe(true)
+    expect(raid.events).toContainEqual(expect.objectContaining({ type: 'boss', phase: 'arrival' }))
+    expect(raid.enemies).toHaveLength(count + 1)
+    const boss = raid.enemies.find(e => e.boss)!
+    expect(boss.aiState).toBe('recover')
+    expect(blocked(raid, boss.x, boss.z, .5)).toBe(false)
+    expect(Math.hypot(boss.x - raid.player.x, boss.z - raid.player.z)).toBeGreaterThanOrEqual(4)
+    const cell = Math.floor(boss.z / raid.nav.cellSize) * raid.nav.cols + Math.floor(boss.x / raid.nav.cellSize)
+    expect(raid.nav.dist[cell]).toBeGreaterThanOrEqual(0)
+    for (let i = 0; i < 12; i++) stepRaid(raid, { ...idle, search: true }, .1)
+    expect(raid.enemies.filter(e => e.boss)).toHaveLength(1)
+  })
+
+  it('replaces the timed wave when a boss cache is being opened, but lets it resume after cancellation', () => {
+    for (const cancel of [true, false]) {
+      const raid = createRaid(session())
+      const cache = raid.containers.find(c => c.bossCache)!
+      Object.assign(raid.player, { x: cache.x - 1.1, z: cache.z })
+      const count = raid.enemies.length
+      raid.elapsed = 51.65
+      for (let i = 0; i < 6; i++) stepRaid(raid, { ...idle, search: true }, .1)
+      expect(raid.reinforcementsSpawned).toBe(0)
+      for (let i = 0; i < 8; i++) stepRaid(raid, { ...idle, search: !cancel }, .1)
+      expect(raid.reinforcementsSpawned).toBe(1)
+      expect(raid.enemies).toHaveLength(count + (cancel ? 2 : 1))
+      expect(raid.enemies.some(e => e.boss)).toBe(!cancel)
+    }
+  })
+
+  function bossArena() {
+    const game = playing()
+    game.equipment.pistol = 1
+    const raid = createRaid(session(game, 'pistol'))
+    raid.obstacles = []
+    raid.containers = []
+    raid.barrels = []
+    raid.player.x = 20
+    const boss = enemy({ kind: 'bear', elite: true, boss: 'guard', hp: 191, maxHp: 380, x: 26, damage: 26,
+      aiState: 'chase', alertLevel: 'spotted', pursuitTimer: 15 })
+    raid.enemies = [boss]
+    return { raid, boss }
+  }
+
+  it('locks ice at cast time, defers the wider pattern until the next attack and hits only once in overlapping circles', () => {
+    const { raid, boss } = bossArena()
+    stepRaid(raid, idle, .05)
+    expect(boss.telegraphKind).toBe('frost')
+    expect(boss.frostZones).toHaveLength(1)
+    stepRaid(raid, { ...idle, fire: true, aimAngle: 0 }, .1)
+    expect(boss.boss).toBe('rage')
+    expect(raid.events).toContainEqual(expect.objectContaining({ type: 'boss', phase: 'rage' }))
+    raid.player.z += 3.25
+    boss.stateTimer = .02
+    stepRaid(raid, idle, .05)
+    expect(boss.frostZones).toHaveLength(1)
+    expect(raid.player.hp).toBe(100)
+    raid.player.z = EXTRACTION_POINT.z
+    Object.assign(boss, { cooldown: 0, aiState: 'chase' })
+    stepRaid(raid, idle, .1)
+    expect(boss.frostZones).toHaveLength(3)
+    raid.player.z += 1.65
+    boss.stateTimer = .02
+    stepRaid(raid, idle, .05)
+    expect(raid.player.hp).toBe(74)
+    expect(raid.events.filter(e => e.type === 'hit')).toHaveLength(1)
+  })
+
+  it('lets the player dodge an eruption, take cover, or bait a close-range slam', () => {
+    const { raid, boss } = bossArena()
+    stepRaid(raid, idle, .05)
+    boss.stateTimer = .01
+    stepRaid(raid, { ...idle, dodge: true }, .05)
+    expect(raid.counterTimer).toBeGreaterThan(0)
+    expect(raid.player.hp).toBe(100)
+    raid.dodgeTimer = raid.dodgeInvuln = 0
+    Object.assign(boss, { aiState: 'telegraph', stateTimer: .02 })
+    raid.obstacles = [{ x: 23, z: boss.z, w: 1, d: 5, h: 2, kind: 'wall' }]
+    stepRaid(raid, idle, .05)
+    expect(raid.player.hp).toBe(100)
+    raid.obstacles = []
+    Object.assign(boss, { aiState: 'chase', x: 22, cooldown: 0 })
+    stepRaid(raid, idle, .05)
+    expect(boss.telegraphKind).toBe('slam')
+    boss.stateTimer = .02
+    stepRaid(raid, idle, .05)
+    expect(raid.player.hp).toBe(74)
+    expect(raid.events).toContainEqual(expect.objectContaining({ type: 'slam', radius: 3.65 }))
+  })
+
+  it.each(['extracted', 'abandoned'] as const)('grants the bounty only once on search and banks it only on extraction (%s)', outcome => {
+    const game = playing()
+    const ticket = session(game)
+    const raid = createRaid(ticket)
+    const boss = enemy({ boss: 'rage', kind: 'bear', elite: true, hp: 1, maxHp: 380, x: raid.player.x + .95 })
+    raid.enemies = [boss]
+    stepRaid(raid, { ...idle, attack: true }, .05)
+    expect(raid.events).toContainEqual(expect.objectContaining({ type: 'boss', phase: 'down' }))
+    expect(raid.loot.credits).toBe(0)
+    for (let i = 0; i < 22; i++) stepRaid(raid, { ...idle, search: true }, .1)
+    expect(raid.loot.credits).toBe(280)
+    expect(raid.loot.resources.medicine).toBeGreaterThan(0)
+    expect(raid.corpsesLooted).toBe(1)
+    const before = game.credits
+    if (outcome === 'extracted') {
+      for (let i = 0; i < 13; i++) stepRaid(raid, { ...idle, extract: true }, .1)
+    }
+    const result = raidResult(raid)
+    expect(result.outcome).toBe(outcome)
+    settleManualExpedition(game, ticket, result)
+    expect(game.credits - before).toBe(outcome === 'extracted' ? 280 : 0)
+  })
+
   it('spawns elites and calls hunter reinforcements on golden safe alarms', () => {
     const raid = createRaid(session())
     expect(raid.enemies).toHaveLength(6)

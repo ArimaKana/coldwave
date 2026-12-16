@@ -504,9 +504,9 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
     const beast = enemy.kind !== 'raider'
     const elite = !!enemy.elite
     const root = beast
-      ? createBeast(enemy.kind as 'wolf' | 'bear', palette, elite)
+      ? createBeast(enemy.kind as 'wolf' | 'bear', palette, elite, !!enemy.boss)
       : createCharacter(generateAppearance(`hostile-${state.location.id}-${enemy.id}`, { age: 'adult' }))
-    const markerRadius = (enemy.kind === 'bear' ? .82 : .52) * (elite ? 1.15 : 1)
+    const markerRadius = enemy.boss ? 1.24 : (enemy.kind === 'bear' ? .82 : .52) * (elite ? 1.15 : 1)
     const marker = createActorMarker('enemy', markerRadius, palette, elite)
     let humanAnim: HumanoidAnimState | undefined
     let beastAnim: BeastAnimState | undefined
@@ -592,6 +592,11 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
 
   // World-space diegetic prompts & circular progress ring
   const nearbyLabel = document.createElement('div')
+  const cacheLabel = document.createElement('div')
+  cacheLabel.className = 'raid-cache-label'
+  cacheLabel.textContent = '兽王宝箱'
+  cacheLabel.hidden = true
+  worldUI.appendChild(cacheLabel)
   nearbyLabel.className = 'raid-world-action'
   nearbyLabel.style.opacity = '0'
   worldUI.appendChild(nearbyLabel)
@@ -623,6 +628,8 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
   let disposed = false
   let shake = 0
   let counterFocus = 0
+  let bossFraming = 0
+  let bountyPromptAt = 0
   let hitstop = 0
   let lastEventTick = -1
   let elapsed = 0
@@ -781,6 +788,28 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
         audio.explosion()
         floater('BOOM!', new Model.Vector3(ev.x, 1.4, ev.z), 'heavy')
         options.feedback({ kind: 'explosion' })
+      } else if (ev.type === 'boss') {
+        const down = ev.phase === 'down'
+        if (down) bountyPromptAt = elapsed + .55
+        audio.beast(ev.phase)
+        if (isPointVisible(state.fog, ev.x, ev.z)) {
+          vfx.spawnFrost(ev.x, ev.z, down ? 2.4 : 1.5, down)
+          shake = Math.max(shake, down ? .46 : .27)
+          if (down) hitstop = Math.max(hitstop, .085)
+        }
+      } else if (ev.type === 'frost') {
+        const eView = enemies.get(ev.enemyId)
+        if (eView?.beastAnim) eView.beastAnim.slamSnap = 1
+        let visible = false
+        for (const zone of ev.zones) {
+          if (!isPointVisible(state.fog, zone.x, zone.z)) continue
+          visible = true
+          vfx.spawnFrost(zone.x, zone.z, zone.radius)
+        }
+        if (visible) {
+          shake = Math.max(shake, .36)
+          audio.frost()
+        }
       } else if (ev.type === 'slam') {
         const eView = enemies.get(ev.enemyId)
         if (eView?.beastAnim) eView.beastAnim.slamSnap = 1
@@ -860,12 +889,17 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
   resize()
 
   function updateCamera(dt: number) {
+    const boss = state.enemies.find(enemy => enemy.boss && enemy.hp > 0)
+    const inFrame = boss && Math.hypot(boss.x - state.player.x, boss.z - state.player.z) <= 10 &&
+      isPointVisible(state.fog, boss.x, boss.z)
+    bossFraming = reducedMotion.matches ? 0 : Model.lerp(bossFraming, inFrame ? 1 : 0, 1 - Math.exp(-dt * 4))
+    camera.zoom = 1 - .11 * bossFraming
     if (state.status === 'extracted' && !reducedMotion.matches) {
       departure = Math.min(1, departure + dt / .8)
-      camera.zoom = 1 - .22 * departure * (2 - departure)
+      camera.zoom -= .22 * departure * (2 - departure)
     } else if (counterFocus > 0) {
       counterFocus = Math.max(0, counterFocus - dt)
-      camera.zoom = reducedMotion.matches ? 1 : 1 + Math.sin(counterFocus / .42 * Math.PI) * .045
+      if (!reducedMotion.matches) camera.zoom += Math.sin(counterFocus / .42 * Math.PI) * .045
     }
     const targetLookX = pointerActive ? (pointerNdcX - pointerNdcY) * 1.15 : Math.cos(state.player.angle) * .8
     const targetLookZ = pointerActive ? (-pointerNdcX - pointerNdcY) * 1.15 : Math.sin(state.player.angle) * .8
@@ -1056,7 +1090,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
       view.marker.visible = alive && enemyVisible
       view.lootGlow.visible = corpseSearchable && enemyVisible
       if (showRoot) {
-        if (view.previous.x !== enemy.x || view.previous.z !== enemy.z) {
+        if (view.root.position.x !== enemy.x || view.root.position.z !== enemy.z) {
           view.root.position.set(enemy.x, 0, enemy.z)
           view.marker.position.set(enemy.x, 0, enemy.z)
           view.lootGlow.position.set(enemy.x, 0, enemy.z)
@@ -1110,7 +1144,7 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
       }
       view.previous.set(enemy.x, 0, enemy.z)
 
-      if (alive && enemyVisible) {
+      if (alive && enemyVisible && !enemy.boss) {
         const tagPosition = projectCoords(enemy.x, enemy.kind === 'bear' ? 1.85 : 1.48, enemy.z)
         if (tagPosition.visible) {
           if (!view.tagVisible) { view.tag.style.opacity = '1'; view.tagVisible = true }
@@ -1151,6 +1185,12 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
         }
       }
       const showBeacon = !container.opened && visible
+      if (container.bossCache) {
+        const pos = showBeacon && Math.hypot(state.player.x - container.x, state.player.z - container.z) > 2
+          ? projectCoords(container.x, 1.72, container.z) : null
+        cacheLabel.hidden = !pos?.visible
+        if (pos?.visible) cacheLabel.style.transform = `translate3d(${pos.x}px,${pos.y}px,0) translate(-50%,-100%)`
+      }
       view.glow.visible = showBeacon
       view.beacon.visible = showBeacon
       if (showBeacon) {
@@ -1175,21 +1215,23 @@ export async function createRaid3D(host: HTMLElement, state: RaidState, options:
 
     // Diegetic world labels & circular progress ring
     const near = nearbySearchTarget(state)
-    const showNearby = !!near && state.searchProgress <= 0
+    const bounty = near?.kind === 'corpse' && !!near.enemy.boss
+    const showNearby = !!near && state.searchProgress <= 0 && (!bounty || elapsed >= bountyPromptAt)
     if (nearbyLabelVisible !== showNearby) {
       nearbyLabel.style.opacity = showNearby ? '1' : '0'
       nearbyLabelVisible = showNearby
     }
     if (showNearby && near) {
-      const pos = projectCoords(near.x, near.kind === 'corpse' ? .88 : 1.22, near.z)
+      const height = near.kind === 'corpse' ? (bounty ? 2.7 : .88) : (near.container.bossCache ? 2.52 : 1.22)
+      const pos = projectCoords(near.x, height, near.z)
       let label: string
       if (near.kind === 'container') {
         const c = near.container
-        label = c.kind === 'safe' || c.rare ? '按住 E 开启保险箱' : c.kind === 'medical' ? '按住 E 搜刮医疗箱' : c.kind === 'military' ? '按住 E 搜刮军备箱' : '按住 E 搜刮物资'
+        label = c.bossCache ? '按住 E 开箱 · 唤醒兽王' : c.kind === 'safe' || c.rare ? '按住 E 开启保险箱' : c.kind === 'medical' ? '按住 E 搜刮医疗箱' : c.kind === 'military' ? '按住 E 搜刮军备箱' : '按住 E 搜刮物资'
       } else {
         const e = near.enemy
         const base = e.kind === 'bear' ? '暴熊' : e.kind === 'wolf' ? '恶狼' : '倒地敌人'
-        label = `按住 E 搜刮${e.elite ? `精英${base}` : base}`
+        label = e.boss ? '按住 E 领取兽王悬赏' : `按住 E 搜刮${e.elite ? `精英${base}` : base}`
       }
       if (options.touch) label = label.replace('按住 E ', '长按')
       if (lastNearbyLabelText !== label) { nearbyLabel.textContent = label; lastNearbyLabelText = label }

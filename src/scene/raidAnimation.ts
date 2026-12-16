@@ -477,7 +477,7 @@ export function updateArticulatedBeast(root: Model.Group, anim: BeastAnimState, 
   // Stylized Tundra Boss Bear
   const lumber = moving ? Math.sin(anim.strideCycle) : 0
   let rearTarget = 0, bodyY = 0, bodyRoll = 0, headPitch = 0, jawOpen = .08, stretch = 0
-  if (input.aiState === 'telegraph' && input.telegraphKind === 'slam') {
+  if (input.aiState === 'telegraph' && (input.telegraphKind === 'slam' || input.telegraphKind === 'frost')) {
     rearTarget = -1.04 * Math.min(1, input.telegraphFrac * 1.35)
     bodyY = .1 * input.telegraphFrac
     bodyRoll = Math.sin(time * 22) * .06

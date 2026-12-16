@@ -122,6 +122,18 @@ export function createRaidAudio() {
       burst(.32, .22, 620, 'lowpass')
       tone(86, 28, .3, .22, 'triangle')
     },
+    beast(phase: 'arrival' | 'rage' | 'down') {
+      const down = phase === 'down'
+      burst(.62, .21, down ? 2050 : 490, down ? 'highpass' : 'lowpass')
+      tone(phase === 'rage' ? 170 : 100, down ? 30 : 54, .55, .1, 'sawtooth')
+      tone(85, 32, .62, .2, 'triangle', .12)
+      if (down) [392, 587, 784].forEach((hz, i) => tone(hz, hz, .34, .06, 'sine', .15 + i * .1))
+    },
+    frost() {
+      tone(160, 32, .29, .2, 'triangle')
+      burst(.22, .11, 3500, 'highpass')
+      tone(1600, 910, .26, .046, 'sine', .06)
+    },
     alert() {
       tone(660, 990, .09, .042, 'triangle')
     },
@@ -131,7 +143,8 @@ export function createRaidAudio() {
       tone(980, 720, .18, .055, 'triangle', .36)
     },
     telegraph(kind: RaidTelegraphKind) {
-      if (kind === 'aim') tone(1100, 1320, .12, .03, 'sine')
+      if (kind === 'frost') tone(320, 1300, .86, .04, 'triangle')
+      else if (kind === 'aim') tone(1100, 1320, .12, .03, 'sine')
       else if (kind === 'lunge' || kind === 'strike') { tone(190, 130, .18, .065, 'sawtooth'); burst(.12, .05, 900, 'bandpass') }
       else { tone(115, 72, .28, .09, 'sawtooth'); burst(.22, .07, 450, 'lowpass') }
     },

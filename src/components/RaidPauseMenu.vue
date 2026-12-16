@@ -57,6 +57,7 @@ watch(page, (current, previous) => {
               <p v-if="touch">左摇杆轻推步行，推到底冲刺。<template v-if="isFirearm(weapon)">点「开火」朝当前方向射击，按住拖动可边走边瞄准、连续开火。</template><template v-else>敌人靠近时，点「{{ meleeAction }}」攻击。</template>点「翻滚」可以拉开距离。</p>
               <p v-else><template v-if="isFirearm(weapon)">移动鼠标瞄准，按左键开火。</template><template v-else>敌人靠近时，按鼠标左键{{ meleeAction }}。</template>按 <kbd>C</kbd> 翻滚可以拉开距离。</p>
               <p>等红圈合拢或攻击快命中时再翻滚。完美闪避返还一半体力消耗，蓝条耗尽前首次命中敌人造成 1.6 倍伤害。</p>
+              <p>雷达蓝色菱形指向起点附近的补给，金色菱形标出可选的兽王宝箱。开箱唤醒霜脊兽王，半血后小心横排冰刺。击倒后靠近搜刮，成功撤离才能带回悬赏。</p>
               <p v-if="isFirearm(weapon) && aimAssist">{{ touch ? '辅助瞄准会选中面向方向内、射程内且无遮挡的敌人。' : '准星靠近射程内无遮挡的敌人时，辅助瞄准会微调射击方向。' }}蓝色标记表示已选中，可以在暂停菜单关闭。</p>
             </div>
           </li>

@@ -939,7 +939,7 @@ export function createActorMarker(role: 'player' | 'companion' | 'enemy' | 'dron
 }
 
 /** Stylized chibi-heroic Arctic Wolf & Tundra Boss Bear models matching Coldwave's vinyl-diorama charm + Duckov attitude. */
-export function createBeast(kind: 'wolf' | 'bear', p: RaidPalette, elite = false) {
+export function createBeast(kind: 'wolf' | 'bear', p: RaidPalette, elite = false, boss = false) {
   const root = new Model.Group()
   const motion = new Model.Group()
   root.add(motion)
@@ -1184,7 +1184,31 @@ export function createBeast(kind: 'wolf' | 'bear', p: RaidPalette, elite = false
   body.add(t1)
   tail.push(t1)
 
-  if (elite) root.scale.fill(1.16)
+  if (boss) {
+    const glacier = p.surface('#42aaca', .28)
+    const tip = p.glow('#b0f8ff', 1.5)
+    // Paired pauldrons fan out from the spine, above the animated forelegs.
+    for (const side of [-1, 1]) {
+      sphere(body, glacier, side * .43, .29, .17, .25, .26, .38, 1)
+      for (let i = 0; i < 3; i++) {
+        const fan = new Model.Group()
+        fan.position.set(side * (.32 + .04 * i), .39, .28 - i * .26)
+        fan.rotation.set(-.35 - .19 * i, 0, -side * (.84 - .22 * i))
+        cylinder(fan, glacier, 0, .21, 0, .094, .18, .48, 5)
+        cylinder(fan, tip, 0, .58, 0, 0, .096, .28, 5)
+        body.add(fan)
+      }
+      cylinder(head, p.snow, side * .18, -.13, .37, .047, 0, .28, 5).rotation.z = side * .25
+    }
+    for (let i = -2; i <= 2; i++) {
+      const height = .43 - .08 * Math.abs(i)
+      const horn = cylinder(head, i === 0 ? tip : iceCrystal, i * .118, .27 + height / 2, .16, 0, .09, height, 5)
+      horn.rotation.z = -i * .34
+    }
+    rounded(head, p.gold, 0, .26, .23, .53, .075, .11, .03)
+    mesh(head, Model.octahedron(.092), tip, 0, .26, .3)
+    root.scale.fill(1.55)
+  } else if (elite) root.scale.fill(1.16)
   batchStaticMeshes(root)
   const rig: BeastRig = { kind: 'bear', motion, rearPivot, body, head, jaw, ears, legs, tail }
   root.userData.beastRig = rig

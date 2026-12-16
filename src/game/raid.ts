@@ -23,7 +23,10 @@ export const MAX_SIMULTANEOUS_RAIDER_AIMS = 2
 
 export type RaidContainerKind = 'supply' | 'medical' | 'military' | 'safe'
 export type RaidEnemyAiState = 'patrol' | 'alert' | 'chase' | 'telegraph' | 'attack' | 'recover'
-export type RaidTelegraphKind = 'lunge' | 'slam' | 'aim' | 'strike'
+export type RaidTelegraphKind = 'lunge' | 'slam' | 'frost' | 'aim' | 'strike'
+export const BOSS_NAME = '霜脊兽王'
+export const BOSS_BOUNTY = { low: 200, medium: 280, high: 360 } as const
+export interface RaidImpactZone { x: number; z: number; radius: number }
 
 export interface RaidRect { x: number; z: number; w: number; d: number; h: number; kind: string; color?: string; blocksSight?: boolean }
 type RaidPoint = { x: number; z: number }
@@ -65,6 +68,8 @@ export interface RaidEnemy extends RaidActor {
   wanderAngle: number
   loadout?: { weapon: FirearmId; axe: true; ammo: number }
   elite?: boolean
+  boss?: 'guard' | 'rage'
+  frostZones?: RaidImpactZone[]
   aiState?: RaidEnemyAiState
   stateTimer?: number
   telegraphDuration?: number
@@ -80,7 +85,7 @@ export interface RaidEnemy extends RaidActor {
   hitFlash?: number
   looted?: boolean
 }
-export interface RaidContainer { id: number; x: number; z: number; opened: boolean; rare: boolean; kind?: RaidContainerKind }
+export interface RaidContainer { id: number; x: number; z: number; opened: boolean; rare: boolean; kind?: RaidContainerKind; bossCache?: boolean }
 export type RaidSearchTarget =
   | { kind: 'container'; id: number; key: number; x: number; z: number; duration: number; container: RaidContainer }
   | { kind: 'corpse'; id: number; key: number; x: number; z: number; duration: number; enemy: RaidEnemy }
@@ -125,6 +130,8 @@ export type RaidEvent =
   | { type: 'alert'; enemyId: number; x: number; z: number; level: 'suspicious' | 'spotted' }
   | { type: 'telegraph'; enemyId: number; enemyKind: RaidEnemy['kind']; kind: RaidTelegraphKind; x: number; z: number; angle: number }
   | { type: 'slam'; enemyId: number; x: number; z: number; radius: number }
+  | { type: 'frost'; enemyId: number; zones: RaidImpactZone[] }
+  | { type: 'boss'; phase: 'arrival' | 'rage' | 'down'; x: number; z: number }
   | { type: 'alarm'; x: number; z: number; reason: 'safe' | 'hunter' }
   | { type: 'weaponSwitch'; weapon: RaidWeapon }
   | { type: 'reload'; weapon: FirearmId; duration: number }
@@ -482,7 +489,7 @@ function raycastShot(state: RaidState, ox: number, oz: number, angle: number, ma
   let hitEnemy: RaidEnemy | null = null
   for (const enemy of state.enemies) {
     if (enemy.hp <= 0) continue
-    const r = enemy.kind === 'bear' ? .64 : .48
+    const r = enemy.boss ? .86 : enemy.kind === 'bear' ? .64 : .48
     const t = rayCircle(ox, oz, dx, dz, enemy.x, enemy.z, r, bestT)
     if (t >= 0 && (t < bestT || hitKind === 'air')) { bestT = t; hitKind = 'enemy'; hitEnemy = enemy }
   }
@@ -596,6 +603,9 @@ export function createRaid(session: ManualExpeditionSession, companion?: Survivo
     const rare = !!spot.rare || spot.kind === 'safe'
     containers.push({ id: index + 1, ...point, opened: false, rare, kind: spot.kind })
   }
+  const cache = containers.filter(c => c.kind === 'safe')
+    .sort((a, b) => distance(b, EXTRACTION_POINT) - distance(a, EXTRACTION_POINT))[0]
+  if (cache) cache.bossCache = true
   const barrels: RaidBarrel[] = []
   for (const [index, [x, z]] of map.barrels.entries()) {
     const point = safePoint({ obstacles }, x, z, 5.2, candidate =>
@@ -673,7 +683,7 @@ export function createRaid(session: ManualExpeditionSession, companion?: Survivo
     currentZoneName: startZone,
     fog,
     nav,
-    notice: { text: '探索各个房间与区域搜刮物资 · 留意墙角与掩体后的埋伏，返回绿色信标撤离！', ttl: 5.5 },
+    notice: { text: '搜集物资后回绿圈撤离 · 金色菱形是可选的兽王宝箱', ttl: 4 },
   }
   refreshRaidFog(state, true)
   return state
@@ -997,7 +1007,51 @@ function pickExtraResource(rng: () => number, location: SurfaceLocation, exclude
   return pickOne(rng, pool.length > 0 ? pool : ALL_RESOURCES)
 }
 
+// The flow field already points at the player. Prefer a visible entrance
+// with room to react, then the shortest walk around a corner.
+function awakenBoss(state: RaidState) {
+  if (state.enemies.some(enemy => enemy.boss)) return
+  const { nav, player } = state
+  let best: RaidPoint | undefined
+  let score = Infinity
+  for (let i = 0; i < nav.dist.length; i++) {
+    const steps = nav.dist[i]!
+    if (steps < 0) continue
+    const x = (i % nav.cols + .5) * nav.cellSize
+    const z = (Math.floor(i / nav.cols) + .5) * nav.cellSize
+    const point = { x, z }
+    const gap = distance(player, point)
+    if (gap < 5 || gap > score + 7 || blocked(state, x, z, .7)) continue
+    if (state.containers.some(c => distance(c, point) < 1.5) ||
+        state.barrels.some(b => !b.exploded && distance(b, point) < 1.5) ||
+        state.enemies.some(e => e.hp > 0 && distance(e, point) < 1.7)) continue
+    const cost = Math.abs(gap - 6.5) + steps * .45 + (hasLineOfSight(state, x, z, player.x, player.z) ? 0 : 6)
+    if (cost < score) { score = cost; best = point }
+  }
+  // A small isolated nav island can still have a clear line of sight.
+  if (!best) best = safePoint(state, player.x - 6, player.z, 5, p =>
+    distance(p, player) >= 4 && hasLineOfSight(state, p.x, p.z, player.x, player.z))
+  if (!best) return
+  const hp = { low: 300, medium: 380, high: 460 }[state.location.danger]
+  const boss = buildEnemy(state, state.nextId++, best, 'bear', true, true)
+  boss.boss = 'guard'
+  boss.hp = boss.maxHp = hp
+  boss.angle = Math.atan2(player.z - boss.z, player.x - boss.x)
+  boss.sightRange = 11
+  boss.speed = 2.35
+  boss.damage = 26
+  boss.aiState = 'recover'
+  boss.stateTimer = 1.25
+  boss.pursuitTimer = 15
+  state.enemies.push(boss)
+  // This encounter replaces a reinforcement wave, including the timed wave.
+  state.reinforcementsSpawned++
+  state.events.push({ type: 'boss', phase: 'arrival', ...best })
+  notice(state, `${BOSS_NAME}苏醒 · 悬赏 ${BOSS_BOUNTY[state.location.danger]} 回响`, 2.4)
+}
+
 function spawnHunterWave(state: RaidState, reason: 'safe' | 'hunter') {
+  if (state.enemies.some(e => e.boss && e.hp > 0)) return
   const maxWaves = state.location.danger === 'low' ? 1 : 2
   if (state.reinforcementsSpawned >= maxWaves || state.enemies.length === 0) return
   const entrances = state.reinforcements.map(([x, z]) => ({ x, z }))
@@ -1127,8 +1181,9 @@ function lootContainer(state: RaidState, container: RaidContainer) {
   const summary = items.map(item => item.label === '回响' ? `${item.amount} 回响` : `${item.label} ×${item.amount}`).join('，')
   notice(state, `${tier === 'jackpot' || creditBracket === 'windfall' ? '惊喜收获！' : '搜到'}${summary}${usableLootSuffix(state, ammoUsable, ammoRearmed, aidUsable)}`)
 
-  // High-value safe triggers a loud security alarm pulling enemies & hunter wave!
-  if (kind === 'safe' && state.enemies.length > 0) {
+  if (container.bossCache) {
+    awakenBoss(state)
+  } else if (kind === 'safe' && state.enemies.length > 0) {
     emitNoise(state, container.x, container.z, 16.5)
     spawnHunterWave(state, 'safe')
   } else if (state.searched >= 3 && state.reinforcementsSpawned === 0 && state.enemies.length > 0) {
@@ -1136,7 +1191,8 @@ function lootContainer(state: RaidState, container: RaidContainer) {
   }
 }
 
-function enemyDisplayName(enemy: Pick<RaidEnemy, 'kind' | 'elite'>) {
+function enemyDisplayName(enemy: Pick<RaidEnemy, 'kind' | 'elite' | 'boss'>) {
+  if (enemy.boss) return BOSS_NAME
   const baseName = enemy.kind === 'bear' ? '极寒暴熊' : enemy.kind === 'wolf' ? '寒霜恶狼' : '敌对幸存者'
   return enemy.elite ? `精英${baseName}` : baseName
 }
@@ -1165,7 +1221,7 @@ function lootCorpse(state: RaidState, enemy: RaidEnemy) {
     : enemy.kind === 'raider'
       ? randInt(rng, 22, 36)
       : randInt(rng, 14, 24)
-  const bounty = Math.max(1, Math.round(baseBounty * creditScale * (enemy.elite ? 1.6 : 1)))
+  const bounty = enemy.boss ? BOSS_BOUNTY[location.danger] : Math.max(1, Math.round(baseBounty * creditScale * (enemy.elite ? 1.6 : 1)))
   state.loot.credits += bounty
   items.push({
     id: `corpse-crd-${state.nextId++}`, label: '回响', amount: bounty,
@@ -1188,7 +1244,11 @@ function lootCorpse(state: RaidState, enemy: RaidEnemy) {
     items.push({ id: `corpse-aid-${state.nextId++}`, label: '急救包', amount, rarity: 'rare', icon: 'firstAid', color: '#83e5b3', usable: true })
   }
 
-  if (enemy.kind === 'wolf') {
+  if (enemy.boss) {
+    pushResource('materials', 6)
+    pushResource('medicine', 3)
+    pushFirstAidLoot(1)
+  } else if (enemy.kind === 'wolf') {
     pushResource('food', enemy.elite ? randInt(rng, 2, 4) : randInt(rng, 1, 2))
     if (enemy.elite || rng() < .35) {
       pushResource(pickExtraResource(rng, location, pickedResources), randInt(rng, 1, 2), true)
@@ -1218,7 +1278,8 @@ function lootCorpse(state: RaidState, enemy: RaidEnemy) {
   const rare = !!enemy.elite || enemy.kind === 'bear'
   state.events.push({ type: 'loot', x: enemy.x, z: enemy.z, containerId: -enemy.id, rare, kind: 'corpse', items })
   const summary = items.map(item => item.label === '回响' ? `${item.amount} 回响` : `${item.label} ×${item.amount}`).join('，')
-  notice(state, `搜刮${enemyDisplayName(enemy)}：获得${summary}${usableLootSuffix(state, ammoUsable, ammoRearmed, aidUsable)}`)
+  notice(state, enemy.boss ? `悬赏已入包 · 撤离带回 ${bounty} 回响` :
+    `搜刮${enemyDisplayName(enemy)}：获得${summary}${usableLootSuffix(state, ammoUsable, ammoRearmed, aidUsable)}`)
 }
 
 function hurtEnemy(state: RaidState, enemy: RaidEnemy, damage: number, dirX = 0, dirZ = 0, knockback = 0, crit = false, source: RaidHitSource = 'player') {
@@ -1232,7 +1293,7 @@ function hurtEnemy(state: RaidState, enemy: RaidEnemy, damage: number, dirX = 0,
   enemy.hp = Math.max(0, enemy.hp - damage)
   enemy.hitFlash = 1
   spotEnemy(state, enemy)
-  if (knockback > 0) {
+  if (knockback > 0 && !enemy.boss) {
     const mass = enemy.kind === 'bear' ? .32 : enemy.kind === 'raider' ? .72 : .95
     enemy.vx = (enemy.vx ?? 0) + dirX * knockback * mass * (enemy.elite ? .7 : 1)
     enemy.vz = (enemy.vz ?? 0) + dirZ * knockback * mass * (enemy.elite ? .7 : 1)
@@ -1242,7 +1303,16 @@ function hurtEnemy(state: RaidState, enemy: RaidEnemy, damage: number, dirX = 0,
     type: 'hit', x: enemy.x, z: enemy.z, damage, crit, target: 'enemy', source,
     enemyId: enemy.id, enemyKind: enemy.kind, killed, dirX, dirZ,
   })
-  if (!killed) return false
+  if (!killed) {
+    if (enemy.boss === 'guard' && enemy.hp <= enemy.maxHp / 2) {
+      enemy.boss = 'rage'
+      enemy.speed = 2.9
+      state.events.push({ type: 'boss', phase: 'rage', x: enemy.x, z: enemy.z })
+      notice(state, '横排冰刺 · 向前或向后闪避', 2.5)
+    }
+    return false
+  }
+  if (enemy.boss) state.events.push({ type: 'boss', phase: 'down', x: enemy.x, z: enemy.z })
   enemy.looted = false
   state.kills++
   state.combo++
@@ -1570,6 +1640,40 @@ function enemyTarget(state: RaidState, enemy: RaidEnemy) {
   return best
 }
 
+export function slamRadius(enemy: RaidEnemy) {
+  return enemy.boss ? 3.65 : enemy.elite ? 3.25 : 3
+}
+
+function frostPattern(target: RaidPoint, angle: number, enraged: boolean): RaidImpactZone[] {
+  const { x, z } = target
+  const zones = [{ x, z, radius: 2.15 }]
+  if (enraged) {
+    for (const offset of [-3.25, 3.25]) {
+      zones.push({ x: x - Math.sin(angle) * offset, z: z + Math.cos(angle) * offset, radius: 1.85 })
+    }
+  }
+  return zones
+}
+
+function landBearAttack(state: RaidState, enemy: RaidEnemy, team: RaidTeamMember[]) {
+  const frost = enemy.telegraphKind === 'frost' ? enemy.frostZones : undefined
+  const zones = frost ?? [{ x: enemy.x, z: enemy.z, radius: slamRadius(enemy) }]
+  if (frost) state.events.push({ type: 'frost', enemyId: enemy.id, zones })
+  else state.events.push({ type: 'slam', enemyId: enemy.id, ...zones[0]! })
+  const hits = (point: RaidPoint) => zones.some(zone => distance(zone, point) <= zone.radius) &&
+    hasLineOfSight(state, enemy.x, enemy.z, point.x, point.z)
+  if (state.dodgeOrigin && hits(state.dodgeOrigin)) perfectDodge(state)
+  const label = frost ? '兽王冰刺' : enemy.boss ? '兽王震地' : enemy.elite ? '精英暴熊震击' : '巨熊重击'
+  // Overlapping ice circles only cause one hit per squad member.
+  for (const member of team) {
+    if (!hits(member)) continue
+    const d = Math.max(.01, distance(enemy, member))
+    hurtRaidMember(state, member, enemy.damage, (member.x - enemy.x) / d, (member.z - enemy.z) / d, label, 7.4)
+  }
+  enemy.stateTimer = .22
+  enemy.cooldown = enemy.boss ? (enemy.boss === 'rage' ? 1.48 : 2.1) : enemy.elite ? .84 : 1
+}
+
 function updateEnemies(state: RaidState, dt: number, footstepRadius: number) {
   updateEnemyPerception(state, dt, footstepRadius)
   const team = raidTeam(state)
@@ -1619,18 +1723,7 @@ function updateEnemies(state: RaidState, dt: number, footstepRadius: number) {
             enemy.stateTimer = .24
             enemy.angle = enemy.telegraphAngle ?? toTarget
           } else if (enemy.kind === 'bear') {
-            enemy.stateTimer = .22
-            const slamRadius = enemy.elite ? 3.25 : 3.0
-            state.events.push({ type: 'slam', enemyId: enemy.id, x: enemy.x, z: enemy.z, radius: slamRadius })
-            if (state.dodgeOrigin && distance(enemy, state.dodgeOrigin) <= slamRadius &&
-              hasLineOfSight(state, enemy.x, enemy.z, state.dodgeOrigin.x, state.dodgeOrigin.z)) perfectDodge(state)
-            for (const member of team) {
-              const gap = distance(enemy, member)
-              if (gap > slamRadius || !hasLineOfSight(state, enemy.x, enemy.z, member.x, member.z)) continue
-              const d = Math.max(.01, gap)
-              hurtRaidMember(state, member, enemy.damage, (member.x - enemy.x) / d, (member.z - enemy.z) / d, enemy.elite ? '精英暴熊震击' : '巨熊重击', 7.4)
-            }
-            enemy.cooldown = enemy.elite ? .84 : 1.0
+            landBearAttack(state, enemy, team)
           } else if (weapon) {
             if (ranged) shootRaider(state, enemy, weapon)
             else strikeRaider(state, enemy, weapon, target, toTarget, inRange)
@@ -1665,7 +1758,7 @@ function updateEnemies(state: RaidState, dt: number, footstepRadius: number) {
         } else {
           if ((enemy.stateTimer ?? 0) <= 0) {
             enemy.aiState = 'recover'
-            enemy.stateTimer = .38
+            enemy.stateTimer = enemy.boss ? .68 : .38
           }
         }
         continue
@@ -1715,16 +1808,22 @@ function updateEnemies(state: RaidState, dt: number, footstepRadius: number) {
         }
       } else {
         // Bear charges faster at mid-range and slams up close!
-        if (range <= 2.85 && los && enemy.cooldown <= 0) {
+        if (range <= (enemy.boss ? 8.5 : 2.85) && los && enemy.cooldown <= 0) {
+          const frost = enemy.boss && range > 3.15
           enemy.aiState = 'telegraph'
-          enemy.telegraphKind = 'slam'
-          enemy.telegraphDuration = enemy.elite ? .46 : .52
+          enemy.telegraphKind = frost ? 'frost' : 'slam'
+          enemy.telegraphDuration = frost ? 1.05 : enemy.boss ? .8 : enemy.elite ? .46 : .52
           enemy.stateTimer = enemy.telegraphDuration
-          enemy.telegraphX = enemy.x
-          enemy.telegraphZ = enemy.z
+          // Snapshot both aim and pattern. Crossing half health cannot expand a live warning.
+          enemy.frostZones = frost ? frostPattern(target, toTarget, enemy.boss === 'rage') : undefined
+          enemy.telegraphX = frost ? target.x : enemy.x
+          enemy.telegraphZ = frost ? target.z : enemy.z
           enemy.telegraphAngle = toTarget
           enemy.telegraphTargetId = target.id
-          state.events.push({ type: 'telegraph', enemyId: enemy.id, enemyKind: enemy.kind, kind: 'slam', x: enemy.x, z: enemy.z, angle: toTarget })
+          state.events.push({ type: 'telegraph', enemyId: enemy.id, enemyKind: enemy.kind, kind: enemy.telegraphKind, x: enemy.telegraphX, z: enemy.telegraphZ, angle: toTarget })
+        } else if (enemy.boss && los && range < 1.8) {
+          // Leave enough space for the player to read the boss's next wind-up.
+          continue
         } else {
           const chargeBoost = range > 3.2 && range < 7.6 && los ? 1.48 : 1
           moveEnemy(state, enemy, chaseHeading, enemy.speed * chargeBoost, dt, radius)
@@ -1945,7 +2044,8 @@ export function stepRaid(state: RaidState, input: RaidInput, dt: number) {
 
   // Mid-raid hunter wave escalation for real extraction pressure
   if (state.elapsed >= 52 && state.reinforcementsSpawned === 0 && state.enemies.length > 0) {
-    spawnHunterWave(state, 'hunter')
+    const searching = input.search && nearbySearchTarget(state)
+    if (!searching || searching.kind !== 'container' || !searching.container.bossCache) spawnHunterWave(state, 'hunter')
   }
 
   for (const barrel of state.barrels) {

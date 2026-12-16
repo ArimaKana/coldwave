@@ -5,7 +5,7 @@ import RaidJoystick from './RaidJoystick.vue'
 import RaidPauseMenu from './RaidPauseMenu.vue'
 import {
   abandonRaid, atExtraction, canReviveCompanion, createRaid, EXTRACT_DURATION, EXTRACTION_POINT, nearbySearchTarget,
-  COUNTER_DURATION, COUNTER_MULTIPLIER, DODGE_COST, DODGE_COOLDOWN,
+  BOSS_NAME, COUNTER_DURATION, COUNTER_MULTIPLIER, DODGE_COST, DODGE_COOLDOWN,
   RAID_WORLD_SIZE, raidResult, REVIVE_DURATION, screenVectorToWorld, stepRaid, type RaidLootItem,
 } from '../game/raid'
 import { DRONE_VISION_RADIUS, exploredRatio, isPointExplored, isPointVisible } from '../game/raidFog'
@@ -24,6 +24,9 @@ interface LootToast extends RaidLootItem {
 const props = defineProps<{ session: Parameters<typeof createRaid>[0]; companion?: Survivor; playerAppearance: CharacterAppearance; quality: GraphicsQuality; mobile: boolean; suspended: boolean }>()
 const emit = defineEmits<{ complete: [result: RaidResult]; companionDefeated: [canRescue: boolean]; companionRevived: [] }>()
 const state = createRaid(props.session, props.companion)
+const bossCache = state.containers.find(c => c.bossCache)
+const exitDistance = (p: { x: number; z: number }) => Math.hypot(p.x - EXTRACTION_POINT.x, p.z - EXTRACTION_POINT.z)
+const firstSupply = state.containers.filter(c => !c.rare).sort((a, b) => exitDistance(a) - exitDistance(b))[0]
 const mapArea = ref<HTMLElement>()
 const minimapCanvas = ref<HTMLCanvasElement>()
 const coarse = computed(() => props.mobile)
@@ -73,6 +76,13 @@ const hud = ref({
   dodgeReady: true,
   dodgeCharge: 1,
   counter: 0,
+  bossHp: 0,
+  bossMax: 1,
+  bossRage: false,
+  bossAction: '',
+  objective: '',
+  bossNearby: false,
+  bountyNearby: false,
   spread: 0,
   notice: state.notice.text,
   noticeVisible: true,
@@ -325,6 +335,19 @@ function drawMinimap() {
   }
   ctx.globalAlpha = 1
 
+  // Only these two beacons are public. They never uncover terrain or hostiles.
+  const beacon = (x: number, z: number, color: string) => {
+    const cx = mapX(x), cz = mapZ(z)
+    ctx.fillStyle = '#081926'
+    ctx.fillRect(cx - 6, cz - 6, 12, 12)
+    ctx.lineWidth = 2
+    ctx.strokeStyle = ctx.fillStyle = color
+    ctx.strokeRect(cx - 6, cz - 6, 12, 12)
+    ctx.fillRect(cx - 2.5, cz - 2.5, 5, 5)
+  }
+  if (!state.searched && firstSupply) beacon(firstSupply.x, firstSupply.z, '#99efff')
+  if (bossCache && !bossCache.opened) beacon(bossCache.x, bossCache.z, '#ffca55')
+
   // Enemies (only shown inside active vision — concealed by war fog!)
   for (const e of state.enemies) {
     if (e.hp <= 0 || !isPointVisible(state.fog, e.x, e.z)) continue
@@ -431,11 +454,29 @@ function syncHud() {
   h.dodgeReady = state.dodgeCooldown <= 0 && state.stamina >= DODGE_COST && !state.staminaExhausted
   h.dodgeCharge = Math.min(1 - state.dodgeCooldown / DODGE_COOLDOWN, state.stamina / DODGE_COST)
   h.counter = state.counterTimer / COUNTER_DURATION
+  const boss = state.enemies.find(e => e.boss)
+  const meters = (p: { x: number; z: number }) => Math.round(Math.hypot(state.player.x - p.x, state.player.z - p.z))
+  h.bossNearby = !!(nearTarget?.kind === 'container' && nearTarget.container.bossCache)
+  h.bountyNearby = !!(nearTarget?.kind === 'corpse' && nearTarget.enemy.boss)
+  h.bossHp = boss && meters(boss) <= 14 && !state.extractionProgress ? boss.hp : 0
+  if (boss && h.bossHp > 0) {
+    h.bossMax = boss.maxHp
+    h.bossRage = boss.boss === 'rage'
+    h.bossAction = boss.aiState === 'telegraph'
+      ? boss.telegraphKind === 'frost' ? (boss.frostZones?.length === 3 ? '三重冰刺' : '冰刺') : '震地'
+      : boss.aiState === 'recover' && boss.telegraphKind ? '破绽' : h.bossRage ? '狂暴' : '追猎'
+  }
+  h.objective = ''
+  if (h.remaining > 25) {
+    if (boss && boss.hp <= 0 && !boss.looted) h.objective = `搜刮兽王 · ${meters(boss)}m`
+    else if (!state.searched && firstSupply && meters(firstSupply) < 22) h.objective = `补给 · ${meters(firstSupply)}m`
+    else if (bossCache && !bossCache.opened) h.objective = `兽王宝箱 · ${meters(bossCache)}m`
+  }
   h.spread = state.spread
   h.notice = state.notice.text
   h.noticeVisible = state.notice.ttl > 0 && state.status === 'playing' && !state.extractionProgress
   h.zoneName = state.currentZoneName
-  h.distanceToExit = Math.hypot(state.player.x - EXTRACTION_POINT.x, state.player.z - EXTRACTION_POINT.z)
+  h.distanceToExit = exitDistance(state.player)
   h.exploredPercent = Math.round(exploredRatio(state.fog) * 100)
   if (!gunAvailable.value) mouseFire = false
   drawMinimap()
@@ -744,7 +785,13 @@ onBeforeUnmount(() => {
 
       <header class="raid-hud">
         <div class="raid-location"><span class="raid-location-icon"><GameIcon :name="location.icon" :size="20" /></span><div><small>SECTOR {{ locationIndex }} · {{ hud.zoneName }}</small><strong>{{ location.name }}</strong><em>{{ location.specialty }}</em></div></div>
-        <div class="raid-timer" :class="{ urgent: hud.remaining <= 20 }" data-testid="raid-timer"><GameIcon name="clock" :size="19" /><div><small>EXTRACTION WINDOW</small><strong>{{ remainingLabel }}</strong></div></div>
+        <div class="raid-clock-row">
+          <div v-if="hud.bossHp > 0" class="raid-boss" :class="{ rage: hud.bossRage }" role="meter" :aria-label="BOSS_NAME" :aria-valuenow="hud.bossHp" :aria-valuemax="hud.bossMax" aria-valuemin="0">
+            <div><strong>{{ BOSS_NAME }}</strong><span>{{ hud.bossAction }}</span><b>{{ Math.ceil(hud.bossHp / hud.bossMax * 100) }}%</b></div>
+            <i><i :style="{ transform: `scaleX(${hud.bossHp / hud.bossMax})` }"></i></i>
+          </div>
+          <div class="raid-timer" :class="{ urgent: hud.remaining <= 20 }" data-testid="raid-timer"><GameIcon name="clock" :size="19" /><div><small>EXTRACTION WINDOW</small><strong>{{ remainingLabel }}</strong></div></div>
+        </div>
         <div class="raid-top-buttons"><button class="raid-pause" :aria-label="soundOn ? '关闭战斗音效' : '开启战斗音效'" @click="toggleSound"><GameIcon :name="soundOn ? 'sound' : 'mute'" :size="18" /></button><button class="raid-pause" aria-label="暂停探索" aria-haspopup="dialog" @click="pause"><GameIcon name="pause" :size="19" /></button></div>
       </header>
 
@@ -807,7 +854,7 @@ onBeforeUnmount(() => {
       <div v-if="hud.combo >= 2" class="raid-combo-badge" aria-live="polite"><strong>{{ hud.combo }}×</strong><span>连击</span></div>
 
       <!-- Duckov-style Itemized Loot Popup Feed -->
-      <div v-if="lootFeed.length" class="raid-loot-feed" aria-live="polite">
+      <div v-if="lootFeed.length" class="raid-loot-feed" :class="{ compact: hud.bossHp > 0 }" aria-live="polite">
         <div v-for="item in lootFeed" :key="item.key" class="raid-loot-card" :class="item.rarity">
           <span class="raid-loot-icon" :style="{ color: item.color }"><GameIcon :name="item.icon" :size="15" /></span>
           <strong>{{ item.label }}</strong>
@@ -826,7 +873,10 @@ onBeforeUnmount(() => {
         <button class="raid-aid-pill" :disabled="!hud.firstAid || hud.hp >= hud.maxHp" @click="triggerHeal"><small>Q</small><GameIcon name="firstAid" :size="14" /><span>急救 {{ hud.firstAid }}</span></button>
       </div>
 
-      <div class="raid-objective" :class="{ ready: hud.atExit }"><GameIcon name="pin" :size="14" />{{ hud.atExit ? `已在撤离点 · 按住${coarse ? '' : ' F 或'}撤离键` : `撤离点距离 ${hud.distanceToExit.toFixed(1)}m` }}</div>
+      <div class="raid-objective" :class="{ ready: hud.atExit, urgent: hud.remaining <= 25 }">
+        <span v-if="hud.objective && !hud.atExit" :class="{ gold: hud.searched || hud.bossNearby }">◇ {{ hud.objective }}</span>
+        <GameIcon name="pin" :size="14" />{{ hud.atExit ? `已在撤离点 · 按住${coarse ? '' : ' F 或'}撤离键` : `撤离 ${hud.distanceToExit.toFixed(0)}m` }}
+      </div>
       <div v-if="hud.noticeVisible" class="raid-notice" aria-live="polite">{{ hud.notice }}</div>
       <div v-if="!coarse" class="raid-desktop-actions">
         <button
@@ -844,7 +894,7 @@ onBeforeUnmount(() => {
           @lostpointercapture="endReviveHold"
           @contextmenu.prevent
         ><GameIcon name="defibrillator" :size="18" /><span>按住救援 V<small>{{ hud.canRevive ? `${Math.round(hud.reviveProgress * 100)}%` : '靠近倒地伙伴' }}</small></span></button>
-        <button v-if="hud.nearby" class="raid-action-button search" @pointerdown="hold('search', true)" @pointerup="hold('search', false)" @pointerleave="hold('search', false)"><GameIcon name="search" :size="18" /><span>{{ hud.nearbyKind === 'corpse' ? '搜刮敌人 E' : '按住搜刮 E' }}<small>{{ Math.round(hud.searchProgress * 100) }}%</small></span></button>
+        <button v-if="hud.nearby" class="raid-action-button search" @pointerdown="hold('search', true)" @pointerup="hold('search', false)" @pointerleave="hold('search', false)"><GameIcon name="search" :size="18" /><span>{{ hud.bossNearby ? '唤醒兽王' : hud.bountyNearby ? '领取悬赏' : hud.nearbyKind === 'corpse' ? '搜刮敌人 E' : '按住搜刮 E' }}<small>{{ Math.round(hud.searchProgress * 100) }}%</small></span></button>
         <button v-if="hud.atExit" class="raid-action-button extract" @pointerdown="hold('extract', true)" @pointerup="hold('extract', false)" @pointerleave="hold('extract', false)"><GameIcon name="extract" :size="18" /><span>按住撤离 F<small>{{ Math.round(hud.extractionProgress * 100) }}%</small></span></button>
       </div>
       <div v-if="!coarse" class="raid-keyboard-hint"><span><b>WASD</b> 移动</span><span><b>Shift</b> 冲刺</span><span><b>右键/C</b> 翻滚</span><span><b>左键</b> 攻击</span><span v-if="carriedGun && hud.ammo > 0"><b>1/2</b> 切武器</span><span v-if="carriedGun && hud.ammo > 0"><b>R</b> 换弹</span><span><b>E</b> 搜刮</span><span><b>F</b> 撤离</span><span><b>Q</b> 急救</span><span v-if="hud.defibrillatorReady"><b>V</b> 长按救援</span></div>
@@ -875,7 +925,7 @@ onBeforeUnmount(() => {
           @lostpointercapture="endReviveHold"
           @contextmenu.prevent
         ><GameIcon name="defibrillator" :size="18" /><span>{{ hud.canRevive ? (hud.reviveProgress > 0 ? `救援中 ${Math.round(hud.reviveProgress * 100)}%` : '按住救援') : '靠近倒地伙伴' }}</span></button>
-        <button v-if="hud.nearby" class="raid-context-button search" data-testid="search-button" @pointerdown.prevent="hold('search', true)" @pointerup="hold('search', false)" @pointercancel="hold('search', false)" @lostpointercapture="hold('search', false)"><GameIcon name="search" :size="18" /><span>{{ hud.nearbyKind === 'corpse' ? '搜刮敌人' : '按住搜刮' }}</span></button>
+        <button v-if="hud.nearby" class="raid-context-button search" data-testid="search-button" @pointerdown.prevent="hold('search', true)" @pointerup="hold('search', false)" @pointercancel="hold('search', false)" @lostpointercapture="hold('search', false)"><GameIcon name="search" :size="18" /><span>{{ hud.bossNearby ? '唤醒兽王' : hud.bountyNearby ? '领取悬赏' : hud.nearbyKind === 'corpse' ? '搜刮敌人' : '按住搜刮' }}</span></button>
         <button v-if="hud.atExit" class="raid-context-button extract" data-testid="extract-button" @pointerdown.prevent="hold('extract', true)" @pointerup="hold('extract', false)" @pointercancel="hold('extract', false)" @lostpointercapture="hold('extract', false)"><GameIcon name="extract" :size="18" /><span>按住撤离</span></button>
       </div>
       <button v-if="gunAvailable" type="button" class="raid-attack-button" :class="{ pressed: fireButtonPointer !== null }" :disabled="!sceneReady" data-testid="fire-button" aria-label="点按开火，按住拖动瞄准"

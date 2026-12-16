@@ -1,5 +1,8 @@
-// Capture the v0.5.2 trailer covers from the live rifle raid and powered shelter.
-// Run: node marketing/capture.mjs [--clean]
+// Capture the v0.6.0 covers from the live boss fight and the furnished shelter.
+// Run: node marketing/capture.mjs [--only cover-16x9] [--layer raid] [--compose]
+//   --only      build one cover (comma-separated names)
+//   --layer     recapture only the raid or the shelter half
+//   --compose   reuse the last captured layers in artifacts/marketing and only redo the layout
 import fs from 'node:fs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
@@ -11,60 +14,97 @@ const OUT = path.join(ROOT, 'marketing')
 const RAW = path.join(ROOT, 'artifacts/marketing')
 const FPS = 30
 
+// Screen positions are in cover pixels. The battle is staged to fit them.
+const WIDE = {
+  layers: 'v060-16x9',
+  width: 1920,
+  height: 1080,
+  layout: 'wide',
+  splitTop: 64,
+  splitBottom: 53.5,
+  shelter: { target: [-4.7, 2.5], zoom: 4.7 },
+  raid: { zoom: 1.7, boss: [868, 768], player: [205, 955], ice: [640, 850] },
+}
+
 const CLASSIC = {
-  name: 'cover-4x3',
+  layers: 'v060-4x3',
   width: 1600,
   height: 1200,
   layout: 'classic',
-  shelter: { target: [-.5, -4.1], zoom: 1.82 },
-  raid: { zoom: 1.08, shiftX: -29, shiftY: 16.5 },
-  splitTop: 60,
-  splitBottom: 49,
+  splitTop: 63,
+  splitBottom: 53,
+  shelter: { target: [-3.6, 2.2], zoom: 4.2 },
+  raid: { zoom: 1.5, boss: [700, 835], player: [160, 1010], ice: [505, 915] },
 }
 
-const CLEAN = {
-  ...CLASSIC,
-  name: 'cover-clean-4x3',
-  clean: true,
-  shelter: { target: [-3.3, -7.1], zoom: 2.12 },
-}
-
-const UPDATE_VARIANTS = [
-  {
-    name: 'cover-16x9',
-    width: 1920,
-    height: 1080,
-    layout: 'wide',
-    shelter: { target: [0, -4.5], zoom: 2.1 },
-    raid: { zoom: 1.28, shiftX: -28.5, shiftY: 16.5 },
-    splitTop: 57,
-    splitBottom: 47,
-  },
-  CLASSIC,
+const COVERS = [
+  { name: 'cover-16x9', ...WIDE },
+  { name: 'cover-4x3', ...CLASSIC },
+  { name: 'cover-clean-4x3', ...CLASSIC, clean: true },
 ]
 
-function installShelterCamera() {
-  const controls = window.__controls
-  const camera = controls.object
-  controls.maxZoom = 8
-  controls.enableDamping = false
-  const base = camera.position.clone().set(46, Math.sqrt(46 * 46 * 2), 46)
-  window.__coverFrame = ({ target, zoom }) => {
-    controls.target.set(target[0], .7, target[1])
-    camera.position.copyFrom(controls.target).add(base)
-    camera.zoom = zoom
-    camera.updateProjectionMatrix()
-    camera.lookAt(controls.target)
-    controls.update()
-    const markers = document.querySelector('.map-markers')
-    if (markers) markers.hidden = true
-    window.__vt.step(1000 / 30)
+const VERSION_LABEL = 'v0.6.0 更新介绍'
+const UPDATE_HOOK = '霜脊兽王 · 完美闪避 · 横屏双指操控'
+
+// The boss stands in front of a lit corner of the power plant's control room.
+const ARENA = { location: 'powerPlant', weapon: 'pistol', boss: { x: 37.5, z: 17.4 } }
+const ICE_TO_SHOT_FRAMES = 3
+const SHOT_TO_STILL_FRAMES = 2
+
+// The living room of the trailer's sanctuary, refitted as a fireside evening.
+// [kind, local x, local z, rotation, material]; the engine checks every placement.
+const HEARTH = {
+  finish: { floor: 'cherry', wallpaper: 'burgundy' },
+  items: [
+    ['stove', 0, 0, 0], ['kitchen', 1, 0, 0, 'oak'], ['bookshelf', 5, 0, 0], ['floorlamp', 7, 0, 0, 'amber'],
+    ['sofa', 0, 1, 0], ['floorlamp', 0, 5, 0, 'amber'], ['plantstand', 0, 6, 0, 'oak'], ['guitar', 0, 7, 0],
+    ['rug', 2, 2, 0], ['table', 3, 3, 0, 'oak'], ['catcondo', 7, 1, 0], ['armchair', 7, 5, 3], ['doghouse', 7, 6, 0],
+    ['walllamp', 1, 0, 0], ['painting', 6, 0, 0], ['painting', 0, 1, 0],
+  ],
+}
+// Where everyone gathers: [id, x, z, heading in degrees, pose]. 45 degrees faces the camera.
+const GATHERING = [
+  ['survivor-9', 2.1, 2.2, 45, 'idle'], ['survivor-13', 4.1, 1.5, 30, 'talk'], ['survivor-17', 5.9, 2.3, 10, 'idle'],
+  ['survivor-21', 1.7, 4.3, 70, 'talk'], ['survivor-25', 5.4, 4.6, 20, 'idle'], ['survivor-29', 2.6, 5.9, 75, 'idle'],
+  ['player', 6.2, 6.4, 225, 'idle'],
+]
+const PETS = [['redpanda', 4.3, 5.9, 50], ['cat', 3, 6.7, 80], ['dog', 4.9, 7.1, 60]]
+
+async function buildHearthSave(load, sanctuary) {
+  const { canPlace } = await load('/src/game/engine.ts')
+  const save = structuredClone(sanctuary)
+  const inRoom = ({ x, z, floor = 1 }) => floor === 1 && x >= 0 && x < 8 && z >= 0 && z < 8
+  save.buildings = save.buildings.filter(building => !inRoom(building))
+  save.roomFinishes['0,0'] = HEARTH.finish
+  save.player = { ...save.player, x: 6, z: 7 }
+  for (const [kind, x, z, rotation, material] of HEARTH.items) {
+    const result = canPlace(save, kind, { x, z }, rotation)
+    assert(result.ok, `Cannot place ${kind} at ${x},${z}: ${result.message}`)
+    save.buildings.push({
+      uid: `cover-${kind}-${x}-${z}`, kind, x, z, rotation, rotated: rotation % 2 === 1,
+      paid: { credits: 0, materials: 0 }, ...(material ? { material } : {}),
+    })
+  }
+  return save
+}
+
+// Lets the capture place residents and pets. Only the modules served to this page change.
+async function exposeActors(page) {
+  for (const name of ['residents', 'pets']) {
+    await page.route(new RegExp(`/src/scene/${name}\\.ts(\\?|$)`), async route => {
+      const response = await route.fetch()
+      const source = await response.text()
+      const actors = /const actors = (.*?new Map\(\))/
+      assert(actors.test(source), `Cannot find the actors in src/scene/${name}.ts`)
+      await route.fulfill({ response, body: source.replace(actors, `const actors = window.__cover_${name} = $1`) })
+    })
   }
 }
 
 async function openGamePage(browser, url, save, width, height, errors) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2 })
   const page = await context.newPage()
+  await exposeActors(page)
   page.on('pageerror', error => errors.push(error.message))
   await page.addInitScript(({ save, height }) => {
     localStorage.clear()
@@ -75,164 +115,198 @@ async function openGamePage(browser, url, save, width, height, errors) {
     addEventListener('DOMContentLoaded', () => {
       const style = document.createElement('style')
       style.textContent = `.app-shell { height: ${height}px !important; }
-        .hud-top, .scene-tools, .game-dock, .toast-stack, .modal-backdrop, .tutorial-guide,
-        .scene-mode-panel, .surface-region-layer, .surface-explore-hint { visibility: hidden !important; }`
+        .scene-canvas ~ *, .hud-top, .scene-tools, .game-dock, .toast-stack, .modal-backdrop, .tutorial-guide,
+        .scene-mode-panel, .surface-region-layer, .surface-explore-hint, .map-markers { visibility: hidden !important; }`
       document.head.appendChild(style)
     })
   }, { save, height })
   await page.addInitScript({ path: path.join(ROOT, 'trailer/runtime.js') })
   await page.goto(url)
-  for (let i = 0; ; i++) {
-    if (await page.evaluate(() => !!document.querySelector('.scene-canvas canvas') && !document.querySelector('.scene-state'))) break
-    assert(i < 2400, 'The shelter 3D scene did not initialize')
-    await page.evaluate(dt => window.__vt.step(dt), 1000 / FPS)
-    await page.waitForTimeout(15)
-  }
+  await stepUntil(page, () => !!document.querySelector('.scene-canvas canvas') && !document.querySelector('.scene-state'),
+    'The shelter 3D scene did not initialize')
   const day = await page.evaluate(() => document.getElementById('app').__vue_app__._instance.setupState.game.day)
   assert.equal(day, save.day, 'Cover capture save did not load')
   return { context, page }
 }
 
-async function captureShelterLayer(browser, url, lateSave, variant, errors) {
-  const { width, height, shelter, name } = variant
-  const { context, page } = await openGamePage(browser, url, lateSave, width, height, errors)
-  try {
-    await page.evaluate(installShelterCamera)
-    await page.evaluate(spec => window.__coverFrame(spec), shelter)
-    for (let i = 0; i < 6; i++) {
-      await page.evaluate(({ dt, count }) => window.__vt.step(dt, count), { dt: 1000 / FPS, count: 150 })
-    }
-    await page.evaluate(spec => window.__coverFrame(spec), shelter)
-    const rawPath = path.join(RAW, `${name}-shelter.png`)
-    await page.screenshot({ path: rawPath, animations: 'allow' })
-    return rawPath
-  } finally {
-    await context.close()
+async function stepUntil(page, test, message) {
+  for (let i = 0; !(await page.evaluate(test)); i++) {
+    assert(i < 2400, message)
+    await page.evaluate(dt => window.__vt.step(dt), 1000 / FPS)
+    await page.waitForTimeout(15)
   }
 }
 
-async function captureRaidLayer(browser, url, raidSave, variant, errors) {
-  const { width, height, raid, name } = variant
-  const { context, page } = await openGamePage(browser, url, raidSave, width, height, errors)
+async function captureShelterLayer(browser, url, save, spec, errors) {
+  const { width, height, shelter, layers } = spec
+  const { context, page } = await openGamePage(browser, url, save, width, height, errors)
   try {
-    await page.evaluate(() => {
-      const setup = document.getElementById('app').__vue_app__._instance.setupState
-      setup.searchLocationId = 'powerPlant'
-      setup.startManualExpedition({
-        locationId: 'powerPlant',
-        loadout: { weapon: 'rifle', axe: true, bodyArmor: true, magazines: 3, firstAid: 3, companionId: 'survivor-13' },
-      })
-    })
-    for (let i = 0; ; i++) {
-      if (await page.evaluate(() => !!document.querySelector('.raid-3d-canvas canvas') && !document.querySelector('.raid-scene-loading') && !!window.__raid)) break
-      assert(i < 2400, 'The 3D raid scene did not initialize')
-      await page.evaluate(dt => window.__vt.step(dt), 1000 / FPS)
-      await page.waitForTimeout(15)
-    }
-
-    await page.addStyleTag({ content: `
-      .raid-hud, .raid-vitals, .raid-minimap, .raid-weapon-dock, .raid-objective,
-      .raid-keyboard-hint, .raid-notice, .raid-loot-feed, .raid-combo-badge,
-      .raid-world-ui, .raid-crosshair, .raid-desktop-actions, .raid-cinema-grain { display: none !important; }
-    ` })
-
-    // Stage the duo and the enemies around the first explosive barrel at the power plant.
-    const { aimScreen, activeWeapon, magAmmo } = await page.evaluate(zoom => {
-      const { state, camera, host } = window.__raid
+    await page.evaluate(({ target, zoom, gathering, pets }) => {
+      const controls = window.__controls
+      const camera = controls.object
+      controls.maxZoom = 8
+      controls.enableDamping = false
+      controls.target.set(target[0], .7, target[1])
+      camera.position.set(46, Math.sqrt(46 * 46 * 2), 46).add(controls.target)
       camera.zoom = zoom
       camera.updateProjectionMatrix()
-      const barrel = state.barrels[0]
-      state.player.x = barrel.x - 2.4
-      state.player.z = barrel.z + 2.1
-      state.player.angle = Math.atan2(barrel.z - state.player.z, barrel.x - state.player.x)
-      if (state.companion) {
-        state.companion.x = state.player.x - 1.25
-        state.companion.z = state.player.z + .85
-        state.companion.angle = state.player.angle
+      camera.lookAt(controls.target)
+      controls.update()
+      const place = (model, x, z, degrees) => {
+        model.position.set(x - 4, .49, z - 4)
+        model.rotation.y = degrees * Math.PI / 180
       }
-      const raiders = state.enemies.filter(e => e.kind === 'raider')
-      const beasts = state.enemies.filter(e => e.kind !== 'raider')
-      const r1 = raiders[0] ?? state.enemies[0]
-      const r2 = raiders[1] ?? state.enemies[1]
-      const wolf = beasts[0] ?? state.enemies[2]
-      for (const e of state.enemies) {
-        if (e !== r1 && e !== r2 && e !== wolf) { e.x = 33; e.z = 32; e.alertLevel = 'none'; e.aiState = 'patrol' }
+      const settle = actor => Object.assign(actor, { path: [], task: undefined, remaining: 999 })
+      const everyone = window.__cover_residents
+      for (const [id, x, z, degrees, mode] of gathering) {
+        const actor = settle(everyone.get(id))
+        // Start every blink cycle (4.3 s) afresh so that nobody blinks in the still.
+        Object.assign(actor, { mode, time: Math.floor(actor.time / 4.3) * 4.3 })
+        place(actor.model, x, z, degrees)
       }
-      if (r1) {
-        r1.x = barrel.x + .8; r1.z = barrel.z - .6; r1.hp = 80
-        r1.angle = Math.atan2(state.player.z - r1.z, state.player.x - r1.x)
-        r1.alertLevel = 'spotted'; r1.aiState = 'chase'; r1.pursuitTimer = 8
+      for (const [species, x, z, degrees] of pets) {
+        const actor = settle([...window.__cover_pets.values()].find(({ pet }) => pet.species === species))
+        place(actor.rig.root, x, z, degrees)
       }
-      if (wolf) {
-        wolf.x = barrel.x + 1.1; wolf.z = barrel.z + 1.35; wolf.hp = 60
-        wolf.angle = Math.atan2(state.player.z - wolf.z, state.player.x - wolf.x)
-        wolf.alertLevel = 'spotted'; wolf.aiState = 'chase'; wolf.pursuitTimer = 8
-      }
-      if (r2) {
-        r2.x = barrel.x + 3.8; r2.z = barrel.z + 1.2; r2.hp = 80
-        r2.angle = Math.atan2(state.player.z - r2.z, state.player.x - r2.x)
-        r2.alertLevel = 'spotted'; r2.aiState = 'chase'; r2.pursuitTimer = 8
-      }
-      window.__vt.step(1000 / 30, 14)
-      const bounds = host.getBoundingClientRect()
-      const p = camera.project(camera.position.clone().set(barrel.x, .75, barrel.z))
-      return {
-        aimScreen: [bounds.left + (p.x + 1) * bounds.width / 2, bounds.top + (1 - p.y) * bounds.height / 2],
-        activeWeapon: state.activeWeapon,
-        magAmmo: state.magAmmo,
-      }
-    }, raid.zoom)
-    assert.equal(activeWeapon, 'rifle', 'The cover raid did not equip the rifle')
-
-    await page.mouse.move(aimScreen[0], aimScreen[1])
-    await page.evaluate(dt => window.__vt.step(dt, 2), 1000 / FPS)
-    await page.mouse.down()
-    await page.mouse.up()
-    await page.evaluate(dt => window.__vt.step(dt, 3), 1000 / FPS)
-    assert(await page.evaluate(ammo => window.__raid.state.magAmmo < ammo, magAmmo), 'The cover raid rifle did not fire')
-
-    const rawPath = path.join(RAW, `${name}-raid.png`)
-    await page.screenshot({ path: rawPath, animations: 'allow' })
-    return rawPath
+      window.__vt.step(1000 / 30, 40)
+    }, { ...shelter, gathering: GATHERING, pets: PETS })
+    await page.screenshot({ path: path.join(RAW, `${layers}-shelter.png`), animations: 'allow' })
   } finally {
     await context.close()
   }
 }
 
-// Deterministic angled snow flecks over the ice half to strengthen the -58°C blizzard feel in a still cover.
-function snowFlakesSvg(width, height, maxXRatio) {
-  let seed = 20261126
+async function captureRaidLayer(browser, url, save, spec, errors) {
+  const { width, height, raid, layers } = spec
+  const { context, page } = await openGamePage(browser, url, save, width, height, errors)
+  try {
+    await page.evaluate(({ location, weapon }) => {
+      const setup = document.getElementById('app').__vue_app__._instance.setupState
+      setup.searchLocationId = location
+      setup.startManualExpedition({
+        locationId: location,
+        loadout: { weapon, axe: true, bodyArmor: true, magazines: 3, firstAid: 3, companionId: null },
+      })
+    }, ARENA)
+    await stepUntil(page, () => !!document.querySelector('.raid-3d-canvas canvas') && !document.querySelector('.raid-scene-loading') && !!window.__raid,
+      'The 3D raid scene did not initialize')
+    await page.addStyleTag({ content: `
+      .raid-hud, .raid-vitals, .raid-minimap, .raid-weapon-dock, .raid-objective, .raid-boss,
+      .raid-keyboard-hint, .raid-notice, .raid-loot-feed, .raid-combo-badge,
+      .raid-world-ui, .raid-crosshair, .raid-desktop-actions, .raid-cinema-grain { display: none !important; }
+      .raid-3d-canvas::after { display: none !important; }
+    ` })
+
+    // Open the boss cache the way a player does. The game then spawns the Frostspine King.
+    await page.evaluate(() => {
+      const { state } = window.__raid
+      state.enemies.length = 0
+      const cache = state.containers.find(container => container.bossCache)
+      state.player.x = cache.x - 1
+      state.player.z = cache.z
+      dispatchEvent(new KeyboardEvent('keydown', { key: 'e' }))
+    })
+    await stepUntil(page, () => window.__raid.state.enemies.some(enemy => enemy.boss), 'The boss did not spawn')
+
+    // Place the boss in the arena, then convert the cover positions to ground positions around it.
+    await page.evaluate(({ raid, bossAt, width, height }) => {
+      dispatchEvent(new KeyboardEvent('keyup', { key: 'e' }))
+      const { state, camera } = window.__raid
+      const boss = state.enemies[0]
+      const viewHeight = camera.top - camera.bottom
+      const pixelsPerUnit = height * raid.zoom / viewHeight
+      const ground = ([px, py]) => {
+        const right = (px - raid.boss[0]) / pixelsPerUnit
+        const up = (raid.boss[1] - py) / (pixelsPerUnit * Math.SQRT1_2)
+        return { x: bossAt.x + (right - up) * Math.SQRT1_2, z: bossAt.z - (right + up) * Math.SQRT1_2 }
+      }
+      const centre = ground([width / 2, height / 2])
+      const lookAt = camera.lookAt.bind(camera)
+      camera.lookAt = target => {
+        state.fog.visible.fill(1)
+        state.fog.explored.fill(1)
+        state.fog.version++
+        camera.zoom = raid.zoom
+        camera.position.set(centre.x + 14, Math.sqrt(14 * 14 * 2), centre.z + 14)
+        lookAt(target.clone().set(centre.x, 0, centre.z))
+      }
+      Object.assign(boss, bossAt, { speed: 0, aiState: 'chase', cooldown: 99, alertLevel: 'spotted' })
+      Object.assign(state.player, ground(raid.player))
+      window.__coverStep = (ms, frames = 1) => {
+        for (let i = 0; i < frames; i++) {
+          state.player.angle = Math.atan2(boss.z - state.player.z, boss.x - state.player.x)
+          boss.pursuitTimer = 9
+          window.__vt.step(ms)
+        }
+      }
+      window.__coverStep(1000 / 30, 50)
+
+      // The King winds up its ice attack on its own. The spikes land where the player just was.
+      boss.cooldown = 0
+      const ice = ground(raid.ice)
+      let aimed = false
+      for (let i = 0; i < 200; i++) {
+        window.__coverStep(1000 / 60)
+        if (!aimed && boss.frostZones) {
+          Object.assign(boss.frostZones[0], ice)
+          aimed = true
+        }
+        if (aimed && boss.aiState === 'attack') return
+      }
+      throw new Error('The boss did not land its ice attack')
+    }, { raid, bossAt: ARENA.boss, width, height })
+
+    const ammo = await page.evaluate(() => window.__raid.state.magAmmo)
+    await page.mouse.move(raid.boss[0], raid.boss[1] - 60)
+    await page.evaluate(frames => window.__coverStep(1000 / 60, frames), ICE_TO_SHOT_FRAMES)
+    await page.mouse.down()
+    await page.evaluate(() => window.__coverStep(1000 / 60))
+    await page.mouse.up()
+    await page.evaluate(frames => window.__coverStep(1000 / 60, frames), SHOT_TO_STILL_FRAMES - 1)
+
+    const after = await page.evaluate(() => {
+      const { player, magAmmo, activeWeapon } = window.__raid.state
+      return { hp: player.hp, maxHp: player.maxHp, magAmmo, activeWeapon }
+    })
+    assert.equal(after.activeWeapon, ARENA.weapon, 'The cover raid did not equip its weapon')
+    assert(after.magAmmo < ammo, 'The cover raid weapon did not fire')
+    assert.equal(after.hp, after.maxHp, 'The ice attack hit the player and tinted the screen red')
+    await page.screenshot({ path: path.join(RAW, `${layers}-raid.png`), animations: 'allow' })
+  } finally {
+    await context.close()
+  }
+}
+
+// Deterministic wind-blown snow over the ice half.
+function snowSvg(width, height, maxXRatio) {
+  let seed = 20261216
   const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 }
   const shapes = []
-  for (let i = 0; i < 110; i++) {
+  for (let i = 0; i < 120; i++) {
     const x = rand() * width * maxXRatio
     const y = rand() * height
-    const r = 1.1 + rand() * 3.2
-    const op = (.24 + rand() * .56).toFixed(2)
-    const streak = rand() > .58
-    if (streak) {
-      const len = 8 + rand() * 18
-      shapes.push(`<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x - len * .65).toFixed(1)}" y2="${(y + len).toFixed(1)}" stroke="#eef8ff" stroke-width="${(r * .58).toFixed(1)}" stroke-linecap="round" opacity="${op}" />`)
+    const r = 1.1 + rand() * 3
+    const opacity = (.22 + rand() * .5).toFixed(2)
+    if (rand() > .5) {
+      const len = 10 + rand() * 24
+      shapes.push(`<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x - len * .72).toFixed(1)}" y2="${(y + len).toFixed(1)}" stroke="#eef8ff" stroke-width="${(r * .58).toFixed(1)}" stroke-linecap="round" opacity="${opacity}" />`)
     } else {
-      shapes.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}" fill="#f2f9ff" opacity="${op}" />`)
+      shapes.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}" fill="#f2f9ff" opacity="${opacity}" />`)
     }
   }
   return shapes.join('')
 }
 
-async function composeCover(browser, shelterPath, raidPath, variant, errors) {
-  const { name, width, height, layout, splitTop, splitBottom, raid, clean } = variant
-  const shelterData = `data:image/png;base64,${fs.readFileSync(shelterPath).toString('base64')}`
-  const raidData = `data:image/png;base64,${fs.readFileSync(raidPath).toString('base64')}`
-  const panda = clean ? '' : fs.readFileSync(path.join(ROOT, 'src/assets/pets/redpanda-russet.webp')).toString('base64')
+async function composeCover(browser, cover, errors) {
+  const { name, layers, width, height, layout, splitTop, splitBottom, raid, clean } = cover
+  const image = layer => `data:image/png;base64,${fs.readFileSync(path.join(RAW, `${layers}-${layer}.png`)).toString('base64')}`
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })
   try {
     const page = await context.newPage()
     page.on('pageerror', error => errors.push(error.message))
-
     const x1 = Math.round(width * splitTop / 100)
     const x2 = Math.round(width * splitBottom / 100)
-    const snowSvg = snowFlakesSvg(width, height, splitTop / 100)
+    const seam = `x1="${x1}" y1="0" x2="${x2}" y2="${height}"`
 
     const html = `<!doctype html>
 <html lang="zh-CN">
@@ -242,61 +316,32 @@ async function composeCover(browser, shelterPath, raidPath, variant, errors) {
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { width: ${width}px; height: ${height}px; overflow: hidden; background: #0c1824; }
   .stage { position: relative; width: ${width}px; height: ${height}px; overflow: hidden; }
-  .clip-shelter {
-    position: absolute; inset: 0;
-    clip-path: polygon(${splitTop}% 0%, 100% 0%, 100% 100%, ${splitBottom}% 100%);
-  }
-  .clip-raid {
-    position: absolute; inset: 0; background: #1d3242;
-    clip-path: polygon(0% 0%, ${splitTop}% 0%, ${splitBottom}% 100%, 0% 100%);
-  }
-  .layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
-  .shelter-layer { filter: contrast(1.06) saturate(1.12); }
-  .raid-layer {
-    transform: translate(${raid.shiftX}%, ${raid.shiftY}%);
-    filter: contrast(1.08) saturate(1.12);
-  }
-  /* Cold arctic blue wash seamlessly hiding the top shift edge and setting the -58°C blizzard tone. */
-  .raid-frost-wash {
-    position: absolute; inset: 0; pointer-events: none;
+  .half, .layer, .wash, .overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .overlay, .wash { pointer-events: none; }
+  .shelter { clip-path: polygon(${splitTop}% 0, 100% 0, 100% 100%, ${splitBottom}% 100%); }
+  .raid { clip-path: polygon(0 0, ${splitTop}% 0, ${splitBottom}% 100%, 0 100%); }
+  .shelter .layer { filter: contrast(1.05) saturate(1.1); }
+  .raid .layer { filter: contrast(1.04) saturate(1.06); }
+  .shelter .wash {
     background:
-      linear-gradient(180deg, #091522 0%, #0b1b2b 19%, rgba(13, 33, 52, .80) 37%, rgba(28, 60, 86, .16) 57%, rgba(14, 34, 52, .12) 100%),
-      radial-gradient(ellipse 68% 60% at 24% 26%, rgba(9, 22, 38, .62) 0%, rgba(9, 22, 38, 0) 100%);
+      radial-gradient(ellipse 34% 52% at 78% 56%, rgba(255, 176, 84, .10) 0%, rgba(255, 176, 84, 0) 100%),
+      radial-gradient(ellipse 34% 68% at 78% 57%, rgba(24, 9, 5, 0) 48%, rgba(24, 9, 5, .66) 100%);
   }
-  .classic .raid-frost-wash {
+  /* Night falls from the top of the ice half so the title reads. The mask keeps the boss lit. */
+  .raid .wash {
     background:
-      linear-gradient(180deg, #08131f 0%, #0a1828 21%, rgba(12, 30, 48, .82) 39%, rgba(24, 52, 76, .14) 58%, rgba(12, 28, 44, .12) 100%);
+      radial-gradient(ellipse 52% 56% at 17% 20%, rgba(6, 17, 31, .84) 0%, rgba(6, 17, 31, .62) 48%, rgba(6, 17, 31, 0) 100%),
+      linear-gradient(180deg, rgba(6, 17, 31, .84) 0%, rgba(8, 24, 42, .64) 24%, rgba(10, 32, 54, .34) 42%, rgba(12, 40, 66, 0) 58%),
+      linear-gradient(0deg, rgba(6, 17, 31, .62) 0%, rgba(6, 17, 31, 0) 20%);
+    mask-image: radial-gradient(ellipse ${Math.round(height * .3)}px ${Math.round(height * .36)}px at ${raid.boss[0] + 40}px ${raid.boss[1] - 120}px, transparent 45%, #000 100%);
   }
-
-  .wide .scrim {
-    position: absolute; inset: 0; pointer-events: none;
-    background:
-      radial-gradient(ellipse 58% 54% at 22% 24%, rgba(6, 15, 26, .62) 0%, rgba(6, 15, 26, 0) 100%),
-      radial-gradient(ellipse 52% 62% at 80% 56%, rgba(255, 178, 88, .13) 0%, rgba(255, 178, 88, 0) 72%);
-  }
-  .classic .scrim {
-    position: absolute; inset: 0; pointer-events: none;
-    background:
-      radial-gradient(ellipse 64% 48% at 20% 17%, rgba(6, 15, 26, .62) 0%, rgba(6, 15, 26, 0) 100%),
-      radial-gradient(ellipse 50% 52% at 78% 72%, rgba(255, 178, 88, .12) 0%, rgba(255, 178, 88, 0) 70%);
-  }
-
-  .seam-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-
-  .panda {
-    position: absolute; right: 3%; bottom: 1.6%; width: 23%;
-    filter: drop-shadow(0 16px 18px rgba(10, 7, 5, .72));
-  }
-  .classic .panda { right: 2%; bottom: 2.1%; width: 28%; }
 
   #cover-logo {
-    position: absolute; z-index: 10; color: #f6fbff;
-    top: 6%; left: 4.2%;
+    position: absolute; z-index: 10; top: 6%; left: 4.2%; color: #f6fbff;
     font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STZhongsong", serif;
   }
   #cover-logo .version-pill {
-    display: inline-flex; align-items: center;
-    padding: 10px 24px; margin-bottom: 19px;
+    display: inline-flex; align-items: center; padding: 10px 24px; margin-bottom: 19px;
     border: 1.8px solid rgba(255, 206, 120, .82); border-radius: 999px;
     background: linear-gradient(90deg, rgba(38, 24, 10, .86) 0%, rgba(16, 26, 40, .86) 100%);
     font: 700 36px/1 "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
@@ -304,83 +349,62 @@ async function composeCover(browser, shelterPath, raidPath, variant, errors) {
     box-shadow: 0 8px 28px rgba(3, 10, 18, .58), 0 0 22px rgba(255, 190, 96, .22);
   }
   #cover-logo .main {
-    font-weight: 900; font-size: 162px; line-height: 1.04; letter-spacing: .04em;
+    font-weight: 900; font-size: 180px; line-height: 1.04; letter-spacing: .04em;
     background: linear-gradient(180deg, #ffffff 0%, #eef7ff 62%, #cbe5f8 100%);
     -webkit-background-clip: text; -webkit-text-fill-color: transparent;
     filter: drop-shadow(0 4px 0 #2d4d66) drop-shadow(0 12px 30px rgba(4, 14, 26, .92));
   }
-  #cover-logo .minor {
-    display: flex; align-items: center; gap: 20px; margin-top: 10px;
-  }
+  #cover-logo .minor { display: flex; align-items: center; gap: 20px; margin-top: 10px; }
   #cover-logo .minor::before, #cover-logo .minor::after {
     content: ''; height: 2px; flex: 1;
     background: linear-gradient(90deg, rgba(168, 218, 248, .15), rgba(196, 232, 255, .88), rgba(168, 218, 248, .15));
   }
   #cover-logo .minor span {
-    font-weight: 900; font-size: 68px; line-height: 1.1; letter-spacing: .24em; padding-left: .24em;
+    font-weight: 900; font-size: 74px; line-height: 1.1; letter-spacing: .24em; padding-left: .24em;
     color: #f0f8ff; text-shadow: 0 3px 0 #27445b, 0 8px 24px rgba(5, 16, 28, .92);
   }
   #cover-logo .update-hook {
-    margin-top: 24px;
-    font: 700 42px/1.25 "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
-    color: #ffe0ad;
-    text-shadow: 0 3px 4px #0e1c2c, 0 8px 22px #030a12;
+    margin-top: 24px; white-space: nowrap;
+    font: 700 37px/1.25 "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    color: #ffe0ad; text-shadow: 0 3px 4px #0e1c2c, 0 8px 22px #030a12;
   }
-  .classic #cover-logo .main { font-size: 140px; }
-  .classic #cover-logo .minor span { font-size: 62px; }
-  .classic #cover-logo .update-hook { font-size: 37px; }
-  #cover-logo.clean { top: 12%; }
-  #cover-logo.clean .main { font-size: 172px; }
-  #cover-logo.clean .minor span { font-size: 72px; }
+  .classic #cover-logo .main { font-size: 150px; }
+  .classic #cover-logo .minor span { font-size: 64px; }
+  .classic #cover-logo .update-hook { font-size: 36px; }
+  #cover-logo.clean { top: 9%; }
+  #cover-logo.clean .main { font-size: 184px; }
+  #cover-logo.clean .minor span { font-size: 78px; }
 </style>
 </head>
 <body>
   <div class="stage ${layout}">
-    <div class="clip-shelter">
-      <img class="layer shelter-layer" src="${shelterData}" alt="" />
+    <div class="half shelter"><img class="layer" src="${image('shelter')}" alt="" /><div class="wash"></div></div>
+    <div class="half raid">
+      <img class="layer" src="${image('raid')}" alt="" /><div class="wash"></div>
+      <svg class="overlay" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">${snowSvg(width, height, splitTop / 100)}</svg>
     </div>
-    <div class="clip-raid">
-      <img class="layer raid-layer" src="${raidData}" alt="" />
-      <div class="raid-frost-wash"></div>
-      <svg class="seam-svg" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">${snowSvg}</svg>
-    </div>
-    <div class="scrim"></div>
-    <svg class="seam-svg" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
+    <svg class="overlay" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
       <defs>
-        <linearGradient id="seamShadow" x1="0" y1="0" x2="0" y2="${height}" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="#060f1a" stop-opacity="${layout === 'classic' ? '0' : '0.68'}" />
-          <stop offset="${layout === 'classic' ? '36%' : '10%'}" stop-color="#060f1a" stop-opacity="${layout === 'classic' ? '0' : '0.72'}" />
-          <stop offset="${layout === 'classic' ? '48%' : '50%'}" stop-color="#060f1a" stop-opacity="0.72" />
-          <stop offset="100%" stop-color="#060f1a" stop-opacity="0.72" />
-        </linearGradient>
         <linearGradient id="seamGlow" x1="0" y1="0" x2="0" y2="${height}" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="#8cd6ff" stop-opacity="${layout === 'classic' ? '0' : '0.28'}" />
-          <stop offset="${layout === 'classic' ? '37%' : '26%'}" stop-color="#d8f2ff" stop-opacity="${layout === 'classic' ? '0' : '0.92'}" />
-          <stop offset="${layout === 'classic' ? '49%' : '48%'}" stop-color="#e4f6ff" stop-opacity="0.94" />
-          <stop offset="72%" stop-color="#ffd99a" stop-opacity="0.92" />
-          <stop offset="100%" stop-color="#ffb668" stop-opacity="0.34" />
+          <stop offset="0%" stop-color="#8cd6ff" stop-opacity=".5" />
+          <stop offset="45%" stop-color="#e4f6ff" stop-opacity=".95" />
+          <stop offset="76%" stop-color="#ffd99a" stop-opacity=".95" />
+          <stop offset="100%" stop-color="#ffb668" stop-opacity=".6" />
         </linearGradient>
-        <linearGradient id="seamCore" x1="0" y1="0" x2="0" y2="${height}" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="#ffffff" stop-opacity="${layout === 'classic' ? '0' : '0.55'}" />
-          <stop offset="${layout === 'classic' ? '38%' : '22%'}" stop-color="#ffffff" stop-opacity="${layout === 'classic' ? '0' : '0.9'}" />
-          <stop offset="${layout === 'classic' ? '50%' : '60%'}" stop-color="#ffffff" stop-opacity="0.9" />
-          <stop offset="100%" stop-color="#fff4e0" stop-opacity="0.55" />
-        </linearGradient>
-        <filter id="glow" x="-40%" y="-10%" width="180%" height="120%">
-          <feGaussianBlur stdDeviation="10" result="blur" />
+        <filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="${height}">
+          <feGaussianBlur stdDeviation="11" result="blur" />
           <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
         </filter>
       </defs>
-      <line x1="${x1}" y1="-10" x2="${x2}" y2="${height + 10}" stroke="url(#seamShadow)" stroke-width="14" />
-      <line x1="${x1}" y1="-10" x2="${x2}" y2="${height + 10}" stroke="url(#seamGlow)" stroke-width="5" filter="url(#glow)" />
-      <line x1="${x1}" y1="-10" x2="${x2}" y2="${height + 10}" stroke="url(#seamCore)" stroke-width="1.6" />
+      <line ${seam} stroke="#060f1a" stroke-opacity=".72" stroke-width="16" />
+      <line ${seam} stroke="url(#seamGlow)" stroke-width="6" filter="url(#glow)" />
+      <line ${seam} stroke="#ffffff" stroke-opacity=".9" stroke-width="2" />
     </svg>
-    ${clean ? '' : `<img class="panda" src="data:image/webp;base64,${panda}" alt="小熊猫" />`}
-    <div id="cover-logo"${clean ? ' class="clean"' : ''} aria-label="极寒末世模拟器${clean ? '' : ' v0.5.2 更新介绍'}">
-      ${clean ? '' : '<div class="version-pill">v0.5.2 更新介绍</div>'}
+    <div id="cover-logo"${clean ? ' class="clean"' : ''} aria-label="极寒末世模拟器${clean ? '' : ` ${VERSION_LABEL}`}">
+      ${clean ? '' : `<div class="version-pill">${VERSION_LABEL}</div>`}
       <div class="main">极寒末世</div>
       <div class="minor"><span>模拟器</span></div>
-      ${clean ? '' : '<div class="update-hook">宠物收养 · 地下三层 · 搜打撤升级</div>'}
+      ${clean ? '' : `<div class="update-hook">${UPDATE_HOOK}</div>`}
     </div>
   </div>
 </body>
@@ -390,36 +414,44 @@ async function composeCover(browser, shelterPath, raidPath, variant, errors) {
     await page.evaluate(() => document.fonts.ready)
     assert(await page.evaluate(() => [...document.images].every(img => img.naturalWidth > 0)), 'A cover image did not load')
     const bounds = await page.locator('#cover-logo').boundingBox()
-    assert(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= height, 'Title logo exceeded cover bounds')
+    const seamAtLogo = x1 + (x2 - x1) * (bounds.y + bounds.height) / height
+    assert(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width < seamAtLogo, 'The title does not fit in the ice half')
     assert.deepEqual(errors, [], `Browser errors during cover capture: ${errors.join('; ')}`)
-    const outPath = path.join(OUT, `${name}.png`)
-    await page.screenshot({ path: outPath })
+    await page.screenshot({ path: path.join(OUT, `${name}.png`) })
     console.log(`${name}.png: ${width}x${height}; no browser errors`)
   } finally {
     await context.close()
   }
 }
 
-fs.mkdirSync(OUT, { recursive: true })
+const option = name => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined
+const only = option('--only')?.split(',')
+const layer = option('--layer')
+const covers = COVERS.filter(cover => !only || only.includes(cover.name))
+assert(covers.length, `Unknown cover. Choose from: ${COVERS.map(cover => cover.name).join(', ')}`)
+
 fs.mkdirSync(RAW, { recursive: true })
-const { server, url, load } = await startServer(true)
-let browser
+const errors = []
+const browser = await chromium.launch({
+  channel: 'chrome', headless: true,
+  args: ['--ignore-gpu-blocklist', '--window-size=1920,1200', '--hide-scrollbars', '--mute-audio'],
+})
 try {
-  const states = await buildStates(load)
-  browser = await chromium.launch({
-    channel: 'chrome', headless: true,
-    args: ['--ignore-gpu-blocklist', '--window-size=1920,1200', '--hide-scrollbars', '--mute-audio'],
-  })
-  const variants = process.argv.includes('--clean') ? [CLEAN] : UPDATE_VARIANTS
-  for (const variant of variants) {
-    const errors = []
-    const shelter = states.sanctuary
-    const save = variant.clean ? { ...shelter, pets: shelter.pets.filter(pet => pet.species !== 'redpanda') } : shelter
-    const shelterPath = await captureShelterLayer(browser, url, save, variant, errors)
-    const raidPath = await captureRaidLayer(browser, url, states.raidPrep, variant, errors)
-    await composeCover(browser, shelterPath, raidPath, variant, errors)
+  if (!process.argv.includes('--compose')) {
+    const { server, url, load } = await startServer(true)
+    try {
+      const states = await buildStates(load)
+      const hearth = await buildHearthSave(load, states.sanctuary)
+      // Both 4:3 covers share one pair of layers.
+      for (const spec of new Map(covers.map(cover => [cover.layers, cover])).values()) {
+        if (layer !== 'raid') await captureShelterLayer(browser, url, hearth, spec, errors)
+        if (layer !== 'shelter') await captureRaidLayer(browser, url, states.raidPrep, spec, errors)
+      }
+    } finally {
+      await server.close()
+    }
   }
+  for (const cover of covers) await composeCover(browser, cover, errors)
 } finally {
-  await browser?.close()
-  await server.close()
+  await browser.close()
 }

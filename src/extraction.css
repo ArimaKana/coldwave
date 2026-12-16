@@ -493,7 +493,7 @@
 }
 .raid-counter strong { color: #fff; }
 .raid-counter i { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; transform-origin: left; background: #84ffff; transition: transform .06s linear; }
-.raid-mobile .raid-counter { top: max(45px, calc(env(safe-area-inset-top) + 42px)); font-size: 10px; padding: 4px 6px; }
+.raid-mobile .raid-counter { top: max(45px, calc(var(--edge-top) + 38px)); font-size: 10px; padding: 4px 6px; }
 @media (max-width: 720px) {
   .raid-mobile .raid-counter { top: auto; bottom: calc(var(--edge-bottom) + 55px); }
   .raid-mobile .raid-counter:has(~ .raid-notice) { bottom: calc(var(--edge-bottom) + 88px); }
@@ -555,6 +555,13 @@
   --attack-size: clamp(80px, 23dvh, 108px);
   --aux-size: clamp(42px, 12dvh, 56px);
   min-height: 0;
+}
+/* Share the row of the Bilibili app's floating menu, as the shelter's .hud-top does. */
+.host-menu .raid-mobile { --edge-top: calc(var(--safe-top) / 2 - 17px); }
+.host-menu .raid-mobile .raid-hud { right: calc(var(--safe-right) + 116px); grid-template-columns: auto 1fr auto; }
+@media (min-width: 721px) {
+  /* Centred, but never over the vitals: their 291px, half of the badge and a gap. */
+  .host-menu .raid-mobile .raid-counter { left: max(50%, calc(var(--safe-left) + 370px)); }
 }
 .raid-control-panel {
   position: absolute; z-index: 7; pointer-events: none;

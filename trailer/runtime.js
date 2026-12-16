@@ -14,6 +14,15 @@
   const timers = new Map()
   const controlled = new WeakSet()
 
+  // The same random choices on every run: residents' lines, snow, particles.
+  let seed = 0x2f6e2b1
+  Math.random = () => {
+    seed = seed + 0x6D2B79F5 | 0
+    let v = Math.imul(seed ^ seed >>> 15, 1 | seed)
+    v = v + Math.imul(v ^ v >>> 7, 61 | v) ^ v
+    return ((v ^ v >>> 14) >>> 0) / 4294967296
+  }
+
   performance.now = () => now
   window.requestAnimationFrame = callback => { rafQueue.set(++rafId, callback); return rafId }
   window.cancelAnimationFrame = id => { rafQueue.delete(id) }

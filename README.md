@@ -64,13 +64,14 @@ npm run preview
 
 ## 宣传片
 
-`npm run trailer` 从实机画面生成约 91 秒的横屏宣传片 `marketing/coldwave-trailer.mp4`（1920×1080、30fps、H.264 + AAC）。需要本机安装 Google Chrome（需要 WebGL 2）和带 libx264 的 `ffmpeg`；全程约 10 分钟。
+`npm run trailer` 从实机画面生成 80 秒的 v0.6.0 更新宣传片 `marketing/coldwave-trailer.mp4`（1920×1080、30fps、H.264 + AAC）。需要本机安装 Google Chrome（需要 WebGL 2）和带 libx264 的 `ffmpeg`；全程约 8 分钟。
 
-- 成片以最新版本核心玩法为主：开场展示寒潮前晴朗热闹的地上县城，依次演示灾前地面打工、商店生活物资与武器装备采购、黑土地下室挖掘扩建与七天备灾延时；在寒潮重击节拍将县城瞬间冰封为 −58°C 暴雪废墟，随后衔接蒸汽发电与电暖供暖、七大地面区域备战出击、实机 3D 实时搜打撤战斗与携伙伴搜刮撤离、风雪敲门收留幸存者、自由房间装修与家具换色，再以五间主题房间展示寒潮后期的 41 类设施家具与家园生活，最后是全景揭示和片尾标题。
-- 配乐是 `trailer/music/frozen-shelter.mp3`（用 `trailer/suno-prompt.md` 在 Suno 生成），成片只有这条音乐，不混入其他音效。歌曲速度在约 120–124 BPM 之间浮动，`trailer/timeline.mjs` 的 `MUSIC.bars` 记录了从录音实测的每个小节线；每个镜头从某个小节线开始，切点取整到最近的帧（误差不超过半帧），寒潮重击与片尾重击分别对准闪白和标题。成片从歌曲第 3 小节开始，跳过较长的前奏。
-- `trailer/capture.mjs` 启动私有 Vite 服务，用游戏引擎按 `trailer/states.mjs` 生成并校验各阶段存档（备灾七天、寒潮发电与武装备战、敲门事件、自由装修、9 间含地板墙纸与材质配色的后期主题房间），逐镜头载入游戏。注入的虚拟时钟（`trailer/runtime.js`）接管 `performance.now`、`requestAnimationFrame`、定时器和 CSS 动画，每帧精确推进 1/30 秒，居民行为与实时搜打撤演练在每次运行中保持一致；字幕与演示光标（`trailer/overlay.js`）按镜头时间驱动，交互与战斗镜头通过真实鼠标、键盘与场景点击完成。画面以 3840×2160 截取后降采样为 1080p 分镜片段，暂存在 `artifacts/trailer/shots`。
-- `trailer/compose.mjs` 叠化/硬切拼接分镜，按 `MUSIC.start` 截取配乐并做响度标准化（−14 LUFS），最终输出到 `marketing/coldwave-trailer.mp4`。
-- 修改分镜、字幕或机位只需编辑 `trailer/timeline.mjs`。换一首配乐时，需要重新测量它的小节线并更新 `MUSIC`，再按新的段落调整各镜头的起始小节。`npm run trailer:preview -- --only shop,turn` 只为指定镜头输出关键帧到 `artifacts/trailer/preview`，用于快速检查构图；`node trailer/capture.mjs --only turn` 可单独重录某个镜头后再运行 `node trailer/compose.mjs`。
+- 内容依次为：打开兽王宝箱唤醒霜脊兽王、标题、七张重做的地图、三种枪械与油桶爆炸、完美闪避与反击、手机横屏双指操控、居民对白与冬装、拆除隔墙、避难所全景、霜脊兽王战与悬赏搜刮、撤离、片尾。
+- 全片按 120 BPM 剪辑，一小节 2 秒、正好 60 帧。`trailer/timeline.mjs` 记录每个镜头的起始小节、字幕、机位、交互动作和战斗编排。
+- `trailer/capture.mjs` 启动私有 Vite 服务，用游戏引擎按 `trailer/states.mjs` 生成并校验各镜头的存档，逐镜头载入游戏。注入的虚拟时钟（`trailer/runtime.js`）接管 `performance.now`、`requestAnimationFrame`、定时器和 CSS 动画，每帧精确推进，重录时动作和时刻保持一致。画面以 3840×2160 截取后降采样为 1080p 分镜片段，暂存在 `artifacts/trailer/shots`。
+- 战斗镜头由 `trailer/raids.js` 布置敌人并逐帧给出移动、翻滚和开火输入，伤害、闪避、掉落全部由游戏规则结算。镜头的 `clock` 把战斗里的时刻对应到影片时刻，用来做慢动作和对拍。`node trailer/probe.mjs dodge,boss_duel` 不渲染画面，直接打印每个战斗事件落在影片的第几秒、第几拍。手机镜头用真实的多点触控事件操作移动端界面。
+- 配乐 `trailer/music/v060-update.mp3` 由 `node trailer/generate-bgm.mjs` 按 `trailer/score.js` 合成，与分镜使用同一套小节。`trailer/compose.mjs` 把录制时记录的战斗音效用游戏自己的 `raidAudio.ts` 重新渲染，混到配乐上，再做响度标准化（−14 LUFS）并输出成片；加 `--music-only` 则只保留配乐。想换成 Suno 重混版，见 `trailer/suno-prompt.md`。
+- `npm run trailer:preview -- --only dodge,walls` 只为指定镜头输出关键帧到 `artifacts/trailer/preview`，用于快速检查构图，加 `--stills 1.5,2` 可指定秒数；`node trailer/capture.mjs --only walls` 可单独重录某个镜头后再运行 `node trailer/compose.mjs`。
 
 ## 已实现玩法
 
@@ -242,13 +243,17 @@ src/
     characterPreview.ts       人物实物头像渲染与缓存
     residents.ts              居民寻路、交谈、家具操作与睡眠调度
 trailer/
-  timeline.mjs                配乐小节线、分镜、字幕、机位、交互动作与转场
+  timeline.mjs                分镜、小节、字幕、机位、交互动作与战斗编排
   states.mjs                  用游戏引擎生成并校验各镜头的存档
   capture.mjs                 无头 Chrome 逐帧录制分镜片段
+  vite.mjs                    私有开发服务器与录制用的接入点
   runtime.js / overlay.js     页面内虚拟时钟；字幕、演示光标与转场叠加层
-  compose.mjs                 剪辑、颗粒、配乐截取与响度标准化，输出成片
-  suno-prompt.md              生成配乐所用的 Suno 提示词与实际段落对照
-  music/frozen-shelter.mp3    宣传片配乐
+  raids.js / probe.mjs        战斗镜头的布置与输入；不渲染的战斗预演
+  score.js / generate-bgm.mjs 配乐的乐谱与音色；离线渲染为 MP3
+  sfx.js / audio.mjs          按录制记录重放战斗音效；浏览器离线音频渲染
+  compose.mjs                 剪辑、颗粒、混音与响度标准化，输出成片
+  suno-prompt.md              Suno 重混说明与分镜对拍表
+  music/v060-update.mp3       宣传片配乐
 ```
 
 游戏采用单人回合制。物资、建筑数值和事件表都可直接在代码中调整，场景资产由代码生成。

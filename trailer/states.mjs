@@ -1,4 +1,4 @@
-// Builds the v0.5.2 game saves used by the trailer with the real engine rules.
+// Builds the game saves used by the trailer and the covers with the real engine rules.
 // `load` resolves a project module (Vite ssrLoadModule), so placements, floors,
 // pets, power plant grid, floor heating and room finishes are validated by the
 // same engine code the live game uses.
@@ -134,6 +134,49 @@ const BASE_ROOMS = [
     ['locker', 5, 7, 0], ['locker', 5, 2, 0], ['floorlamp', 7, 0, 0, 'cream'], ['walllamp', 1, 0, 0],
   ] },
 ]
+
+// v0.6.0: one room with an open floor, so the residents can line up in front of
+// the stove.
+const GATHERING_ROOMS = [
+  { at: [0, 0], finish: { floor: 'oak', wallpaper: 'linen', wallpaperColor: '#b86852' }, items: [
+    ['stove', 0, 0, 0], ['kitchen', 1, 0, 0, 'oak'], ['coffee', 5, 0, 0], ['floorlamp', 7, 0, 0, 'amber'],
+    ['bookshelf', 3, 0, 0, 'oak'], ['sofa', 0, 5, 0, 'emerald'], ['rug', 3, 3, 0, 'oat'], ['floorlamp', 0, 7, 0, 'amber'],
+    ['walllamp', 2, 0, 0], ['painting', 6, 0, 0],
+  ] },
+  { at: [-1, 0], finish: { floor: 'oak', wallpaper: 'sage' }, items: [
+    ['bunk', 0, 0, 0, 'sage'], ['bunk', 5, 0, 0, 'cream'], ['bunk', 0, 5, 0, 'sage'], ['bunk', 5, 5, 0, 'cream'],
+    ['rug', 2, 2, 0, 'sage'], ['floorlamp', 2, 0, 0, 'cream'], ['walllamp', 0, 2, 0],
+  ] },
+]
+
+// v0.6.0: two furnished rooms that share a wall; nothing stands on either side of it.
+const WALL_ROOMS = [
+  { at: [0, 0], finish: { floor: 'oak', wallpaper: 'linen', wallpaperColor: '#b86852' }, items: [
+    ['stove', 0, 0, 0], ['kitchen', 1, 0, 0, 'oak'], ['coffee', 5, 0, 0], ['floorlamp', 7, 0, 0, 'amber'],
+    ['rug', 2, 3, 0, 'oat'], ['table', 3, 3, 0, 'oak'], ['chandelier', 3, 3, 0], ['sofa', 0, 5, 0, 'emerald'],
+    ['plantstand', 0, 7, 0, 'oak'], ['walllamp', 2, 0, 0], ['painting', 6, 0, 0],
+  ] },
+  { at: [1, 0], finish: { floor: 'oak', wallpaper: 'linen', wallpaperColor: '#b86852' }, items: [
+    ['bookshelf', 1, 0, 0, 'oak'], ['aquarium', 3, 0, 0], ['plantstand', 6, 0, 0, 'forest'], ['floorlamp', 7, 0, 0, 'cream'],
+    ['rug', 2, 3, 0, 'sage'], ['chandelier', 3, 3, 0], ['armchair', 4, 4, 2, 'ivory'], ['sofa', 6, 3, 2, 'camel'],
+    ['floorlamp', 7, 7, 0, 'amber'], ['walllamp', 5, 0, 0],
+  ] },
+  { at: [-1, 0], finish: { floor: 'oak', wallpaper: 'sage' }, items: [
+    ['bunk', 0, 0, 0, 'sage'], ['bunk', 5, 0, 0, 'cream'], ['bunk', 0, 5, 0, 'sage'], ['bunk', 5, 5, 0, 'cream'],
+    ['rug', 2, 2, 0, 'sage'], ['floorlamp', 2, 0, 0, 'cream'], ['walllamp', 0, 2, 0],
+  ] },
+]
+
+// Every outfit once, across ages and hairstyles.
+const WARDROBE = {
+  player: { gender: 'male', age: 'adult', outfit: 'puffer', color: '#a54350', skin: '#ecd8bf', hair: '#ba8d58', beard: false, hairstyle: 'swept' },
+  'survivor-9': { gender: 'female', age: 'adult', outfit: 'cape', color: '#a54350', skin: '#f1d4b7', hair: '#382b2d', beard: false, hairstyle: 'long' },
+  'survivor-13': { gender: 'male', age: 'adult', outfit: 'workshirt', color: '#3b7187', skin: '#d49b78', hair: '#292c38', beard: false, hairstyle: 'crop' },
+  'survivor-17': { gender: 'female', age: 'elder', outfit: 'duffle', color: '#71836a', skin: '#e5b995', hair: '#d3ccbd', beard: false, hairstyle: 'bun' },
+  'survivor-21': { gender: 'male', age: 'child', outfit: 'knit', color: '#d39c55', skin: '#f1d4b7', hair: '#92623d', beard: false, hairstyle: 'curly' },
+  'survivor-25': { gender: 'female', age: 'child', outfit: 'dress', color: '#8b6a9e', skin: '#f1d4b7', hair: '#a45e39', beard: false, hairstyle: 'twintails' },
+  'survivor-29': { gender: 'male', age: 'elder', outfit: 'puffer', color: '#46586e', skin: '#bb805f', hair: '#d3ccbd', beard: true, hairstyle: 'swept' },
+}
 
 const SURVIVORS = [
   ['survivor-9', '林岚', 'doctor', 9, { gender: 'female', age: 'adult' }],
@@ -372,6 +415,24 @@ export async function buildStates(load) {
       resources: resources(64, 72, 68, 68, 10),
     },
   )
+
+  // 10. Seven people in all six winter outfits, for the close-ups and their lines.
+  const gathering = buildFromFloors([GATHERING_ROOMS], { survivors: 6, player: { x: 4, z: 4 } })
+  gathering.playerAppearance = { ...WARDROBE.player }
+  for (const person of gathering.survivors) person.appearance = { ...WARDROBE[person.id] }
+  states.residents = finalize(gathering, 30, {
+    credits: 4200, health: 100, insulation: 2, powerPlantVisits: 5, powerPlantOnline: true, rescued: 6,
+    resources: resources(74, 90, 124, 56, 9),
+  })
+
+  // 11. Two rooms, one wall to remove live.
+  const walls = buildFromFloors([WALL_ROOMS], { survivors: 4, player: { x: 4, z: 5 } })
+  walls.playerAppearance = { ...WARDROBE.player }
+  for (const person of walls.survivors) person.appearance = { ...WARDROBE[person.id] }
+  states.wallDemo = finalize(walls, 32, {
+    credits: 4200, health: 100, insulation: 2, powerPlantVisits: 5, powerPlantOnline: true, rescued: 6,
+    resources: resources(74, 90, 124, 56, 9),
+  })
 
   return states
 }

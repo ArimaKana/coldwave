@@ -1,4 +1,4 @@
-// Minimalist modern overlay for the v0.5.2 update showcase:
+// Minimalist modern overlay for the update trailer:
 // uniform large-type bottom-left frosted-glass caption pills (unobstructive & legible),
 // crisp cursor with click ripple, and a restrained minimalist end card with open-source note.
 (() => {

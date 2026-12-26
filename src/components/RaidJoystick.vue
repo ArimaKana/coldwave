@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 
-defineProps<{ label: string }>()
+const props = withDefaults(defineProps<{ label: string; disabled?: boolean }>(), { disabled: false })
 const emit = defineEmits<{ change: [value: { x: number; y: number }] }>()
 const dialRef = ref<HTMLElement>()
 const active = ref(false)
@@ -20,7 +20,7 @@ function update(event: PointerEvent) {
   emit('change', { x: dx / maxDistance, y: dy / maxDistance })
 }
 function start(event: PointerEvent) {
-  if (pointerId !== null) return
+  if (props.disabled || pointerId !== null) return
   event.preventDefault()
   pointerId = event.pointerId
   const host = event.currentTarget as HTMLElement

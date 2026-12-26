@@ -5,7 +5,7 @@ import { isFirearm } from '../game/firearms'
 import GameIcon from './GameIcon.vue'
 
 const props = defineProps<{ initialPage: 'guide' | 'menu'; touch: boolean; duration: number; weapon: RaidWeapon; hasFirearm: boolean; aimAssist: boolean }>()
-const emit = defineEmits<{ resume: []; abandon: []; toggleAimAssist: [] }>()
+const emit = defineEmits<{ resume: []; abandon: []; toggleAimAssist: []; editLayout: [] }>()
 const page = ref<'guide' | 'menu' | 'abandon'>(props.initialPage)
 const dialog = ref<HTMLDialogElement>()
 const heading = ref<HTMLElement>()
@@ -54,7 +54,7 @@ watch(page, (current, previous) => {
             <span class="guide-icon combat"><GameIcon :name="isFirearm(weapon) ? 'weapon' : weapon" :size="21" /></span>
             <div><h3>遇敌时可以绕开</h3>
               <p>掩体能挡住敌人的视线，步行比冲刺安静。枪声只会惊动听得到的敌人。敌对幸存者和狼会提醒附近的同类，熊各自行动。</p>
-              <p v-if="touch">左摇杆轻推步行，推到底冲刺。<template v-if="isFirearm(weapon)">点「开火」朝当前方向射击，按住拖动可边走边瞄准、连续开火。</template><template v-else>敌人靠近时，点「{{ meleeAction }}」攻击。</template>点「翻滚」可以拉开距离。</p>
+              <p v-if="touch">左摇杆轻推步行，推到底冲刺。<template v-if="isFirearm(weapon)">点「开火」朝当前方向射击，按住拖动可边走边瞄准、连续开火。</template><template v-else>敌人靠近时，点「{{ meleeAction }}」攻击。</template>点「翻滚」可以拉开距离。可在暂停菜单的「自定义键位」中拖动按钮调整位置。</p>
               <p v-else><template v-if="isFirearm(weapon)">移动鼠标瞄准，按左键开火。</template><template v-else>敌人靠近时，按鼠标左键{{ meleeAction }}。</template>按 <kbd>C</kbd> 翻滚可以拉开距离。</p>
               <p>等红圈合拢或攻击快命中时再翻滚。完美闪避返还一半体力消耗，蓝条耗尽前首次命中敌人造成 1.6 倍伤害。</p>
               <p>雷达蓝色菱形指向起点附近的补给，金色菱形标出可选的兽王宝箱。开箱唤醒霜脊兽王，半血后小心横排冰刺。击倒后靠近搜刮，成功撤离才能带回悬赏。</p>
@@ -82,6 +82,7 @@ watch(page, (current, previous) => {
       <button class="primary-button full" @click="resume"><GameIcon name="play" :size="17" />继续探索</button>
       <template v-if="page === 'menu'">
         <button v-if="hasFirearm" type="button" class="secondary-button full" :aria-pressed="aimAssist" aria-label="辅助瞄准" @click="emit('toggleAimAssist')"><GameIcon name="focus" :size="17" />辅助瞄准 · {{ aimAssist ? '已开启' : '已关闭' }}</button>
+        <button v-if="touch" type="button" class="secondary-button full" @click="emit('editLayout')"><GameIcon name="move" :size="17" />自定义键位</button>
         <button ref="guideButton" class="secondary-button full" @click="page = 'guide'"><GameIcon name="journal" :size="17" />玩法指引</button>
         <button ref="abandonButton" class="text-button danger" @click="page = 'abandon'">放弃本次探索</button>
       </template>

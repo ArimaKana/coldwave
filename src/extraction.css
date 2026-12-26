@@ -631,3 +631,40 @@
   .raid-mobile .raid-notice { width: 32vw; }
   .raid-mobile .raid-minimap { top: calc(var(--edge-top) + 38px); }
 }
+
+/* Custom touch control layout editor. */
+.raid-layout-editor {
+  position: absolute; z-index: 12; inset: 0; overflow: hidden; touch-action: none;
+  background:
+    linear-gradient(#8fc4da0b 1px, transparent 1px) 0 0 / 100% 46px,
+    linear-gradient(90deg, #8fc4da0b 1px, transparent 1px) 0 0 / 46px 100%,
+    radial-gradient(ellipse at 50% 46%, #0d2638f0, #040d17fa 76%);
+}
+.raid-layout-editor:focus { outline: none; }
+.layout-editor-bar {
+  position: absolute; top: var(--edge-top, 7px); right: 0; left: 0;
+  display: flex; align-items: center; gap: 12px; width: fit-content; max-width: calc(100% - 2 * var(--edge-left, 10px)); margin-inline: auto;
+  padding: 5px 6px 5px 12px; border: 1px solid #8fbdd455; border-radius: 10px;
+  background: #0a1d2ef2; box-shadow: 0 8px 22px #02091166; white-space: nowrap; pointer-events: none;
+}
+.layout-editor-title { display: flex; align-items: center; gap: 6px; color: #e1eef4; font-size: 12px; }
+.layout-editor-title > svg { flex: none; color: #8fd0ea; }
+.layout-editor-title small { color: #8dafc1; font-size: 10px; font-weight: 400; }
+.layout-editor-actions { position: relative; z-index: 30; display: flex; align-items: center; gap: 5px; margin-left: auto; pointer-events: auto; }
+.layout-editor-actions button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 32px; padding: 4px 10px;
+  border: 1px solid #ffffff24; border-radius: 8px; color: #c4d9e5; background: #163048; font-size: 11px; line-height: 1; white-space: nowrap; touch-action: manipulation;
+}
+.layout-editor-actions button:disabled { opacity: .38; }
+.layout-editor-actions .layout-editor-cancel { border-color: transparent; color: #9fb9c8; background: transparent; }
+.layout-editor-actions .layout-editor-reset { color: #d3e2eb; }
+.layout-editor-actions .layout-editor-done { border-color: transparent; color: #082033; background: #8ecff0; font-weight: 600; }
+.raid-control-panel.layout-edit-panel { pointer-events: auto; touch-action: none; }
+.layout-edit-panel [data-layout-control] { cursor: grab; outline: 1px dashed #9fd8ef59; outline-offset: 3px; }
+.layout-edit-panel [data-layout-control] * { pointer-events: none; }
+.layout-edit-panel .layout-dragging { cursor: grabbing; outline: 2px solid #ffe1a1; outline-offset: 4px; filter: drop-shadow(0 0 14px #ffd27e77); }
+@media (max-width: 640px), (max-height: 360px) {
+  .layout-editor-title small { display: none; }
+  .layout-editor-bar { gap: 6px; padding-left: 9px; }
+  .layout-editor-actions button { padding-inline: 8px; }
+}

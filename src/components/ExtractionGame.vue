@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue'
 import GameIcon from './GameIcon.vue'
 import RaidJoystick from './RaidJoystick.vue'
 import RaidPauseMenu from './RaidPauseMenu.vue'
@@ -15,6 +15,10 @@ import { hasReadRaidGuide, markRaidGuideRead } from '../game/tutorial'
 import type { Raid3D, RaidFeedbackEvent } from '../scene/raid3D'
 import { GUNFIRE } from '../scene/raidGunfire'
 import { loadRaidAimAssist, saveRaidAimAssist, type GraphicsQuality } from '../game/settings'
+import {
+  isControlId, loadRaidControlLayout, normalizeRaidControlCenter, placeRaidControl, saveRaidControlLayout,
+  type RaidControlId, type RaidControlLayout,
+} from '../game/raidLayout'
 import type { CharacterAppearance, Survivor } from '../game/types'
 
 interface LootToast extends RaidLootItem {
@@ -35,6 +39,16 @@ const sceneReady = ref(false)
 const sceneError = ref('')
 const soundOn = ref(true)
 const aimAssistEnabled = ref(loadRaidAimAssist())
+const controlLayout = ref<RaidControlLayout>(loadRaidControlLayout())
+const draftLayout = ref<RaidControlLayout>({})
+const layoutEditing = ref(false)
+const draggingControl = ref<RaidControlId | null>(null)
+const layoutEditor = ref<HTMLElement>()
+const controlPanel = ref<HTMLElement>()
+const panelSize = ref({ width: 0, height: 0 })
+const controlSizes = ref<Partial<Record<RaidControlId, { width: number; height: number }>>>({})
+const activeLayout = computed(() => layoutEditing.value ? draftLayout.value : controlLayout.value)
+const hasCustomDraft = computed(() => Object.keys(draftLayout.value).length > 0)
 const attackPulse = ref<'' | 'shot' | 'melee'>('')
 const hurtPulse = ref(false)
 const hitmarker = ref<'' | 'hit' | 'crit' | 'kill'>('')
@@ -131,6 +145,11 @@ let healPulse = false
 let reviveHeld = false
 let revivePointer: number | null = null
 let revivePointerCaptured = false
+let dragPointer: number | null = null
+let dragOffsetX = 0
+let dragOffsetY = 0
+let layoutFrame = 0
+let panelObserver: ResizeObserver | undefined
 let frame = 0
 let lastTime = 0
 let lastHudUpdate = 0
@@ -607,6 +626,7 @@ function clearReviveHold() {
   reviveHeld = false
 }
 function clearInput() {
+  endControlDrag()
   keys.clear()
   bufferedAttack = null
   clearReviveHold()
@@ -690,13 +710,24 @@ function animate(now: number) {
   }
 }
 
-function resize() { refreshMapBounds(); raidView?.resize() }
+function resize() { refreshMapBounds(); raidView?.resize(); scheduleLayoutMetrics() }
 function visibilityChange() { lastTime = 0; clearInput() }
 watch(() => props.suspended, suspended => {
   visibilityChange()
   pointerLeave()
   if (!suspended) void nextTick(resize)
 }, { flush: 'sync' })
+watch(controlPanel, panel => {
+  panelObserver?.disconnect()
+  panelObserver = undefined
+  panelSize.value = { width: 0, height: 0 }
+  controlSizes.value = {}
+  if (!panel) return
+  panelObserver = new ResizeObserver(refreshLayoutMetrics)
+  panelObserver.observe(panel)
+  refreshLayoutMetrics()
+  scheduleLayoutMetrics()
+}, { flush: 'post' })
 function pause() {
   if (ending || !sceneReady.value) return
   pauseScreen.value = 'menu'
@@ -722,6 +753,143 @@ function toggleSound() { if (raidView) soundOn.value = raidView.toggleSound() }
 function toggleAimAssist() {
   aimAssistEnabled.value = !aimAssistEnabled.value
   saveRaidAimAssist(aimAssistEnabled.value)
+}
+
+function refreshLayoutMetrics() {
+  const panel = controlPanel.value
+  if (!panel) {
+    if (panelSize.value.width || panelSize.value.height) panelSize.value = { width: 0, height: 0 }
+    if (Object.keys(controlSizes.value).length) controlSizes.value = {}
+    return
+  }
+  const rect = panel.getBoundingClientRect()
+  if (rect.width !== panelSize.value.width || rect.height !== panelSize.value.height) {
+    panelSize.value = { width: rect.width, height: rect.height }
+  }
+  const next: Partial<Record<RaidControlId, { width: number; height: number }>> = {}
+  let changed = false
+  for (const el of panel.querySelectorAll<HTMLElement>('[data-layout-control]')) {
+    const id = el.dataset.layoutControl
+    if (!id || !isControlId(id)) continue
+    const size = { width: el.offsetWidth, height: el.offsetHeight }
+    next[id] = size
+    const previous = controlSizes.value[id]
+    if (!previous || previous.width !== size.width || previous.height !== size.height) changed = true
+  }
+  if (Object.keys(next).length !== Object.keys(controlSizes.value).length) changed = true
+  if (changed) controlSizes.value = next
+}
+
+function scheduleLayoutMetrics() {
+  if (layoutFrame) return
+  layoutFrame = requestAnimationFrame(() => {
+    layoutFrame = 0
+    if (layoutEditing.value || Object.keys(controlLayout.value).length) refreshLayoutMetrics()
+  })
+}
+
+function controlStyle(id: RaidControlId) {
+  const point = activeLayout.value[id]
+  if (!point) return
+  const panel = panelSize.value
+  if (!(panel.width > 0) || !(panel.height > 0)) return
+  const placed = placeRaidControl(point, panel, controlSizes.value[id] ?? { width: 0, height: 0 })
+  return {
+    left: `${placed.x}px`,
+    top: `${placed.y}px`,
+    right: 'auto',
+    bottom: 'auto',
+    transform: 'translate(-50%, -50%)',
+    zIndex: draggingControl.value === id ? 40 : undefined,
+  }
+}
+
+function dragClass(id: RaidControlId) {
+  return draggingControl.value === id ? 'layout-dragging' : undefined
+}
+
+function startControlDrag(event: PointerEvent) {
+  if (!layoutEditing.value || event.button !== 0 || dragPointer !== null) return
+  const source = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-layout-control]') : null
+  const id = source?.dataset.layoutControl
+  const panel = controlPanel.value
+  if (!source || !panel || !id || !isControlId(id)) return
+  const rect = panel.getBoundingClientRect()
+  if (!(rect.width > 0) || !(rect.height > 0)) return
+  event.preventDefault()
+  event.stopPropagation()
+  const box = source.getBoundingClientRect()
+  const centerX = box.left + box.width / 2
+  const centerY = box.top + box.height / 2
+  const point = normalizeRaidControlCenter(centerX - rect.left, centerY - rect.top, rect)
+  if (!point) return
+  draftLayout.value = { ...draftLayout.value, [id]: point }
+  dragPointer = event.pointerId
+  dragOffsetX = event.clientX - centerX
+  dragOffsetY = event.clientY - centerY
+  draggingControl.value = id
+  try { panel.setPointerCapture(event.pointerId) } catch { /* Synthetic pointers may not capture. */ }
+  scheduleLayoutMetrics()
+}
+
+function moveControlDrag(event: PointerEvent) {
+  const id = draggingControl.value
+  if (id === null || dragPointer !== event.pointerId) return
+  const panel = controlPanel.value
+  const source = panel?.querySelector<HTMLElement>(`[data-layout-control="${id}"]`)
+  if (!panel || !source) return
+  const rect = panel.getBoundingClientRect()
+  if (!(rect.width > 0) || !(rect.height > 0)) return
+  event.preventDefault()
+  const rawX = event.clientX - dragOffsetX - rect.left
+  const rawY = event.clientY - dragOffsetY - rect.top
+  const placed = placeRaidControl(
+    { x: rawX / rect.width, y: rawY / rect.height }, rect,
+    { width: source.offsetWidth, height: source.offsetHeight },
+  )
+  const point = normalizeRaidControlCenter(placed.x, placed.y, rect)
+  if (!point) return
+  const current = draftLayout.value[id]
+  if (current && current.x === point.x && current.y === point.y) return
+  draftLayout.value = { ...draftLayout.value, [id]: point }
+}
+
+function endControlDrag(event?: PointerEvent) {
+  if (event && dragPointer !== null && event.pointerId !== dragPointer) return
+  const pointer = dragPointer
+  const id = draggingControl.value
+  dragPointer = null
+  draggingControl.value = null
+  if (id !== null && pointer !== null) {
+    const panel = controlPanel.value
+    try { if (panel?.hasPointerCapture(pointer)) panel.releasePointerCapture(pointer) } catch { /* Capture may already be gone. */ }
+  }
+}
+
+function openLayoutEditor() {
+  if (!coarse.value || ending) return
+  endControlDrag()
+  draftLayout.value = { ...controlLayout.value }
+  layoutEditing.value = true
+  clearInput()
+  pointerLeave()
+  void nextTick(() => {
+    refreshLayoutMetrics()
+    layoutEditor.value?.focus({ preventScroll: true })
+  })
+}
+
+function resetDraftLayout() {
+  endControlDrag()
+  draftLayout.value = {}
+}
+
+function finishLayoutEditor(save: boolean) {
+  endControlDrag()
+  if (save) controlLayout.value = saveRaidControlLayout(draftLayout.value)
+  draftLayout.value = {}
+  layoutEditing.value = false
+  void nextTick(() => { refreshLayoutMetrics() })
 }
 
 onMounted(() => {
@@ -752,10 +920,16 @@ onMounted(() => {
   frame = requestAnimationFrame(animate)
 })
 
+onUpdated(() => {
+  if (layoutEditing.value || Object.keys(controlLayout.value).length) scheduleLayoutMetrics()
+})
+
 onBeforeUnmount(() => {
   finished = true
   cancelAnimationFrame(frame)
+  cancelAnimationFrame(layoutFrame)
   observer?.disconnect()
+  panelObserver?.disconnect()
   clearInput()
   clearTimeout(shotTimer); clearTimeout(hurtTimer); clearTimeout(hitTimer); clearTimeout(completionTimer)
   lootTimers.forEach(clearTimeout); lootTimers.clear()
@@ -900,24 +1074,25 @@ onBeforeUnmount(() => {
       <div v-if="!coarse" class="raid-keyboard-hint"><span><b>WASD</b> 移动</span><span><b>Shift</b> 冲刺</span><span><b>右键/C</b> 翻滚</span><span><b>左键</b> 攻击</span><span v-if="carriedGun && hud.ammo > 0"><b>1/2</b> 切武器</span><span v-if="carriedGun && hud.ammo > 0"><b>R</b> 换弹</span><span><b>E</b> 搜刮</span><span><b>F</b> 撤离</span><span><b>Q</b> 急救</span><span v-if="hud.defibrillatorReady"><b>V</b> 长按救援</span></div>
     </div>
 
-    <section v-if="coarse && !suspended && !pauseScreen" class="raid-control-panel" aria-label="手机操作面板" data-testid="mobile-controls">
-      <RaidJoystick label="左摇杆移动" @change="leftStick.x = $event.x; leftStick.y = $event.y" />
+    <section v-if="coarse && !suspended && !pauseScreen" ref="controlPanel" class="raid-control-panel" aria-label="手机操作面板" data-testid="mobile-controls">
+      <RaidJoystick label="左摇杆移动" data-layout-control="joystick" :style="controlStyle('joystick')" @change="leftStick.x = $event.x; leftStick.y = $event.y" />
       <div class="raid-mobile-actions">
         <div class="raid-mobile-row">
-          <button class="raid-dodge-button" :disabled="!hud.dodgeReady" aria-label="翻滚闪避" @pointerdown.prevent="triggerDodge"><GameIcon name="wind" :size="17" /><span>翻滚</span></button>
-          <button class="raid-aid-button" :disabled="!hud.firstAid || hud.hp >= hud.maxHp" aria-label="使用急救包" @click="triggerHeal"><GameIcon name="firstAid" :size="17" /><small>{{ hud.firstAid }}</small></button>
+          <button class="raid-dodge-button" data-layout-control="dodge" :style="controlStyle('dodge')" :disabled="!hud.dodgeReady" aria-label="翻滚闪避" @pointerdown.prevent="triggerDodge"><GameIcon name="wind" :size="17" /><span>翻滚</span></button>
+          <button class="raid-aid-button" data-layout-control="aid" :style="controlStyle('aid')" :disabled="!hud.firstAid || hud.hp >= hud.maxHp" aria-label="使用急救包" @click="triggerHeal"><GameIcon name="firstAid" :size="17" /><small>{{ hud.firstAid }}</small></button>
         </div>
-        <button v-if="canReload && carriedGun" class="raid-switch-button reload" @click="triggerReload"><GameIcon :name="carriedGun.ammo" :size="14" /><span>换弹</span></button>
-        <button v-if="carriedGun && hud.ammo > 0" class="raid-switch-button" @click="selectWeapon(gunAvailable ? meleeSlot : carriedWeapon)"><GameIcon :name="gunAvailable ? meleeSlot : carriedWeapon" :size="14" /><span>{{ gunAvailable ? '近战' : '切枪' }}</span></button>
+        <button v-if="canReload && carriedGun" class="raid-switch-button reload" data-layout-control="reload" :style="controlStyle('reload')" @click="triggerReload"><GameIcon :name="carriedGun.ammo" :size="14" /><span>换弹</span></button>
+        <button v-if="carriedGun && hud.ammo > 0" class="raid-switch-button" data-layout-control="switch" :style="controlStyle('switch')" @click="selectWeapon(gunAvailable ? meleeSlot : carriedWeapon)"><GameIcon :name="gunAvailable ? meleeSlot : carriedWeapon" :size="14" /><span>{{ gunAvailable ? '近战' : '切枪' }}</span></button>
         <button
           v-if="hud.defibrillatorReady && !hud.companionHp && (hud.canRevive || (!hud.nearby && !hud.atExit))"
           type="button"
           class="raid-context-button revive"
+          data-layout-control="revive"
           :class="{ active: hud.reviveProgress > 0 }"
           :disabled="!hud.canRevive"
           data-testid="revive-button"
           :aria-label="hud.canRevive ? '长按用除颤仪救起伙伴' : '靠近倒地伙伴以使用除颤仪'"
-          :style="{ '--hold-progress': `${Math.round(hud.reviveProgress * 100)}%` }"
+          :style="[controlStyle('revive'), { '--hold-progress': `${Math.round(hud.reviveProgress * 100)}%` }]"
           @pointerdown.prevent="startReviveHold"
           @pointerup="endReviveHold"
           @pointercancel="endReviveHold"
@@ -925,17 +1100,63 @@ onBeforeUnmount(() => {
           @lostpointercapture="endReviveHold"
           @contextmenu.prevent
         ><GameIcon name="defibrillator" :size="18" /><span>{{ hud.canRevive ? (hud.reviveProgress > 0 ? `救援中 ${Math.round(hud.reviveProgress * 100)}%` : '按住救援') : '靠近倒地伙伴' }}</span></button>
-        <button v-if="hud.nearby" class="raid-context-button search" data-testid="search-button" @pointerdown.prevent="hold('search', true)" @pointerup="hold('search', false)" @pointercancel="hold('search', false)" @lostpointercapture="hold('search', false)"><GameIcon name="search" :size="18" /><span>{{ hud.bossNearby ? '唤醒兽王' : hud.bountyNearby ? '领取悬赏' : hud.nearbyKind === 'corpse' ? '搜刮敌人' : '按住搜刮' }}</span></button>
-        <button v-if="hud.atExit" class="raid-context-button extract" data-testid="extract-button" @pointerdown.prevent="hold('extract', true)" @pointerup="hold('extract', false)" @pointercancel="hold('extract', false)" @lostpointercapture="hold('extract', false)"><GameIcon name="extract" :size="18" /><span>按住撤离</span></button>
+        <button v-if="hud.nearby" class="raid-context-button search" data-layout-control="search" :style="controlStyle('search')" data-testid="search-button" @pointerdown.prevent="hold('search', true)" @pointerup="hold('search', false)" @pointercancel="hold('search', false)" @lostpointercapture="hold('search', false)"><GameIcon name="search" :size="18" /><span>{{ hud.bossNearby ? '唤醒兽王' : hud.bountyNearby ? '领取悬赏' : hud.nearbyKind === 'corpse' ? '搜刮敌人' : '按住搜刮' }}</span></button>
+        <button v-if="hud.atExit" class="raid-context-button extract" data-layout-control="extract" :style="controlStyle('extract')" data-testid="extract-button" @pointerdown.prevent="hold('extract', true)" @pointerup="hold('extract', false)" @pointercancel="hold('extract', false)" @lostpointercapture="hold('extract', false)"><GameIcon name="extract" :size="18" /><span>按住撤离</span></button>
       </div>
-      <button v-if="gunAvailable" type="button" class="raid-attack-button" :class="{ pressed: fireButtonPointer !== null }" :disabled="!sceneReady" data-testid="fire-button" aria-label="点按开火，按住拖动瞄准"
+      <button v-if="gunAvailable" type="button" class="raid-attack-button" data-layout-control="attack" :style="controlStyle('attack')" :class="{ pressed: fireButtonPointer !== null }" :disabled="!sceneReady" data-testid="fire-button" aria-label="点按开火，按住拖动瞄准"
         @pointerdown.prevent="startFireButton" @pointermove="aimFireButton" @pointerup="endFireButton" @pointercancel="endFireButton" @lostpointercapture="endFireButton" @click="clickFireButton" @keydown.space.stop @contextmenu.prevent>
         <i v-if="aimDial !== null" class="raid-aim-dial" :style="{ transform: `rotate(${aimDial}rad)` }"></i>
         <GameIcon name="weapon" :size="25" /><span>开火</span>
         <small v-if="hitmarker" class="raid-hit-confirmation" :class="hitmarker">{{ hitLabel }}</small>
       </button>
-      <button v-else class="raid-attack-button melee" data-testid="melee-button" :aria-label="meleeSlot === 'axe' ? '挥斧攻击，自动锁定最近敌人' : '空手出拳，自动锁定最近敌人'" @pointerdown.prevent="meleeHeld = true; meleePulse = true" @pointerup="meleeHeld = false" @pointercancel="meleeHeld = false" @lostpointercapture="meleeHeld = false"><GameIcon :name="meleeSlot" :size="30" /><span>{{ meleeSlot === 'axe' ? '挥斧' : '出拳' }}</span><small :class="hitmarker ? ['raid-hit-confirmation', hitmarker] : ''">{{ hitmarker ? hitLabel : '自动锁定' }}</small></button>
+      <button v-else class="raid-attack-button melee" data-layout-control="attack" :style="controlStyle('attack')" data-testid="melee-button" :aria-label="meleeSlot === 'axe' ? '挥斧攻击，自动锁定最近敌人' : '空手出拳，自动锁定最近敌人'" @pointerdown.prevent="meleeHeld = true; meleePulse = true" @pointerup="meleeHeld = false" @pointercancel="meleeHeld = false" @lostpointercapture="meleeHeld = false"><GameIcon :name="meleeSlot" :size="30" /><span>{{ meleeSlot === 'axe' ? '挥斧' : '出拳' }}</span><small :class="hitmarker ? ['raid-hit-confirmation', hitmarker] : ''">{{ hitmarker ? hitLabel : '自动锁定' }}</small></button>
     </section>
-    <RaidPauseMenu v-if="sceneReady && pauseScreen && !suspended" :initial-page="pauseScreen" :duration="state.session.duration" :touch="coarse" :weapon="gunAvailable ? hud.activeWeapon : meleeSlot" :has-firearm="!!carriedGun" :aim-assist="aimAssistEnabled" @resume="resume" @abandon="abandon" @toggle-aim-assist="toggleAimAssist" />
+    <section
+      v-if="coarse && layoutEditing && !suspended"
+      ref="layoutEditor"
+      class="raid-layout-editor"
+      role="dialog"
+      aria-modal="true"
+      aria-label="自定义键位"
+      tabindex="-1"
+      @keydown.esc.prevent.stop="finishLayoutEditor(false)"
+    >
+      <header class="layout-editor-bar">
+        <span class="layout-editor-title"><GameIcon name="move" :size="16" /><strong>自定义键位</strong><small>拖动按钮调整位置</small></span>
+        <div class="layout-editor-actions">
+          <button type="button" class="layout-editor-cancel" @click="finishLayoutEditor(false)">取消</button>
+          <button type="button" class="layout-editor-reset" :disabled="!hasCustomDraft" @click="resetDraftLayout">恢复默认</button>
+          <button type="button" class="layout-editor-done" @click="finishLayoutEditor(true)"><GameIcon name="check" :size="14" />完成</button>
+        </div>
+      </header>
+      <section
+        ref="controlPanel"
+        class="raid-control-panel layout-edit-panel"
+        aria-label="键位编辑区"
+        data-testid="layout-editor-panel"
+        @pointerdown="startControlDrag"
+        @pointermove="moveControlDrag"
+        @pointerup="endControlDrag"
+        @pointercancel="endControlDrag"
+        @lostpointercapture="endControlDrag"
+        @contextmenu.prevent
+      >
+        <RaidJoystick label="移动摇杆" disabled data-layout-control="joystick" :class="dragClass('joystick')" :style="controlStyle('joystick')" />
+        <div class="raid-mobile-actions">
+          <div class="raid-mobile-row">
+            <button type="button" class="raid-dodge-button" data-layout-control="dodge" :class="dragClass('dodge')" :style="controlStyle('dodge')"><GameIcon name="wind" :size="17" /><span>翻滚</span></button>
+            <button type="button" class="raid-aid-button" data-layout-control="aid" :class="dragClass('aid')" :style="controlStyle('aid')"><GameIcon name="firstAid" :size="17" /><small>{{ hud.firstAid }}</small></button>
+          </div>
+          <button v-if="carriedGun" type="button" class="raid-switch-button reload" data-layout-control="reload" :class="dragClass('reload')" :style="controlStyle('reload')"><GameIcon :name="carriedGun.ammo" :size="14" /><span>换弹</span></button>
+          <button v-if="carriedGun && hud.ammo > 0" type="button" class="raid-switch-button" data-layout-control="switch" :class="dragClass('switch')" :style="controlStyle('switch')"><GameIcon :name="gunAvailable ? meleeSlot : carriedWeapon" :size="14" /><span>{{ gunAvailable ? '近战' : '切枪' }}</span></button>
+          <button v-if="state.companion && hud.defibrillatorReady" type="button" class="raid-context-button revive" data-layout-control="revive" :class="dragClass('revive')" :style="controlStyle('revive')"><GameIcon name="defibrillator" :size="18" /><span>按住救援</span></button>
+          <button type="button" class="raid-context-button search" data-layout-control="search" :class="dragClass('search')" :style="controlStyle('search')"><GameIcon name="search" :size="18" /><span>按住搜刮</span></button>
+          <button type="button" class="raid-context-button extract" data-layout-control="extract" :class="dragClass('extract')" :style="controlStyle('extract')"><GameIcon name="extract" :size="18" /><span>按住撤离</span></button>
+        </div>
+        <button v-if="gunAvailable" type="button" class="raid-attack-button" data-layout-control="attack" :class="dragClass('attack')" :style="controlStyle('attack')"><GameIcon name="weapon" :size="25" /><span>开火</span></button>
+        <button v-else type="button" class="raid-attack-button melee" data-layout-control="attack" :class="dragClass('attack')" :style="controlStyle('attack')"><GameIcon :name="meleeSlot" :size="30" /><span>{{ meleeSlot === 'axe' ? '挥斧' : '出拳' }}</span></button>
+      </section>
+    </section>
+    <RaidPauseMenu v-if="sceneReady && pauseScreen && !suspended && !layoutEditing" :initial-page="pauseScreen" :duration="state.session.duration" :touch="coarse" :weapon="gunAvailable ? hud.activeWeapon : meleeSlot" :has-firearm="!!carriedGun" :aim-assist="aimAssistEnabled" @resume="resume" @abandon="abandon" @toggle-aim-assist="toggleAimAssist" @edit-layout="openLayoutEditor" />
   </section>
 </template>

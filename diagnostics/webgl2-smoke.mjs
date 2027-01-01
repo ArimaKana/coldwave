@@ -148,7 +148,8 @@ async function simulateOlderWebView(page) {
   // clipped to zero height. Unsupported viewport units must fail at CSS parse time.
   await page.route('**/*.css', async route => {
     const response = await route.fetch()
-    const css = (await response.text()).replaceAll('dvh', 'unsupported').replace(/\((width|height)[<>]=/g, '(unsupported:')
+    const css = (await response.text()).replaceAll('dvh', 'unsupported').replaceAll(':has(', ':unsupported(')
+      .replace(/\((width|height)[<>]=/g, '(unsupported:')
     await route.fulfill({ response, body: css })
   })
   await page.addInitScript(() => {
@@ -209,11 +210,56 @@ async function setQuality(page, name) {
   await close.waitFor({ state: 'hidden' })
 }
 
+async function checkLoadoutControls(page) {
+  const edit = page.getByRole('button', { name: '自定义键位' })
+  const editor = page.getByRole('dialog', { name: '自定义键位' })
+  const attack = editor.locator('[data-layout-control="attack"]')
+  await page.screenshot({ path: path.join(output, 'raid-loadout.png'), scale: 'css' })
+  await edit.tap()
+  assert.match(await attack.innerText(), /出拳/)
+  assert.equal(await editor.locator('[data-layout-control="reload"]').count(), 0)
+  const search = await editor.locator('[data-layout-control="search"]').boundingBox()
+  const extract = await editor.locator('[data-layout-control="extract"]').boundingBox()
+  assert.ok(search.y + search.height <= extract.y, 'Search and extract must be separately draggable')
+  await editor.getByRole('button', { name: '取消' }).tap()
+
+  await page.getByTestId('select-shotgun').tap()
+  await edit.tap()
+  assert.match(await attack.innerText(), /开火/)
+  assert.deepEqual(await editor.boundingBox(), { x: 0, y: 0, ...page.viewportSize() })
+  await editor.getByRole('button', { name: '换弹' }).waitFor()
+  const button = await attack.boundingBox()
+  const target = { x: Math.round(page.viewportSize().width * .65), y: Math.round(page.viewportSize().height * .5) }
+  await page.mouse.move(button.x + button.width / 2, button.y + button.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(target.x, target.y, { steps: 5 })
+  await page.mouse.up()
+  await page.screenshot({ path: path.join(output, 'raid-layout.png'), scale: 'css' })
+  await editor.getByRole('button', { name: '完成' }).tap()
+  assert.equal(await page.getByTestId('select-shotgun').getAttribute('aria-pressed'), 'true')
+  await edit.tap()
+  await editor.getByRole('button', { name: '恢复默认' }).tap()
+  await editor.getByRole('button', { name: '取消' }).tap()
+  return target
+}
+
+async function checkAttackPosition(button, target) {
+  await button.waitFor()
+  const box = await button.boundingBox()
+  assert.ok(Math.abs(box.x + box.width / 2 - target.x) < 1 && Math.abs(box.y + box.height / 2 - target.y) < 1,
+    'Combat should keep the attack button at the center chosen during preparation')
+}
+
 async function checkRaidFirstShot(page, phone, fogSize) {
   await page.getByRole('button', { name: '查看今日行动' }).click()
   await page.getByRole('button', { name: /^地面探索/ }).click()
   await page.getByTestId('manual-mode').click()
-  await page.getByTestId('select-shotgun').click()
+  let attackPosition
+  if (phone) attackPosition = await checkLoadoutControls(page)
+  else {
+    assert.equal(await page.getByRole('button', { name: '自定义键位' }).count(), 0)
+    await page.getByTestId('select-shotgun').click()
+  }
   await page.getByTestId('depart-button').click()
   const canvas = page.locator('.raid-3d-canvas canvas')
   await canvas.waitFor()
@@ -235,6 +281,7 @@ async function checkRaidFirstShot(page, phone, fogSize) {
   }, fogSize)
   await page.getByRole('button', { name: '开始探索', exact: true }).click()
   if (phone) {
+    await checkAttackPosition(page.getByTestId('fire-button'), attackPosition)
     await page.getByTestId('fire-button').tap()
   } else {
     const { x, y, width, height } = await canvas.boundingBox()
@@ -243,6 +290,15 @@ async function checkRaidFirstShot(page, phone, fogSize) {
   await page.locator('.raid-weapon strong').filter({ hasText: /^05\/00$/ }).waitFor()
   const work = await page.evaluate(() => window.graphics.raidWork)
   assert.deepEqual(work, { linkProgram: 0, bufferData: 0, createTexture: 0, texSubImage2D: 0 })
+  if (phone) {
+    await page.getByRole('button', { name: '暂停探索' }).tap()
+    await page.getByRole('button', { name: '自定义键位' }).tap()
+    await checkAttackPosition(page.getByTestId('layout-editor-panel').locator('[data-layout-control="attack"]'), attackPosition)
+    await page.getByRole('button', { name: '恢复默认' }).tap()
+    await page.getByRole('button', { name: '完成', exact: true }).tap()
+    await page.getByRole('button', { name: '继续探索' }).tap()
+    assert.equal(await page.evaluate(() => localStorage.getItem('coldwave-raid-control-layout')), null)
+  }
 }
 
 async function checkFrame(page, { stoveLit, tableShadow = false, minColored = 500, minColors = 100 } = {}) {

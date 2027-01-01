@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import EquipmentBuyButton from './EquipmentBuyButton.vue'
 import PowerPlantProgress from './PowerPlantProgress.vue'
+import RaidLayoutEditor from './RaidLayoutEditor.vue'
 import GameIcon from './GameIcon.vue'
 import { BODY_ARMOR, DEFIBRILLATOR, FIRE_AXE, PROFESSIONS, RECON_DRONE, RESOURCE_DEFS, WHEEL_BOT } from '../game/catalog'
 import { DANGER_LABELS } from '../game/expeditions'
@@ -10,7 +11,7 @@ import { availableActions, availableCredits } from '../game/cheats'
 import { EXTRACTION_DURATION, MAX_CARRIED_FIRST_AID, MAX_CARRIED_MAGAZINES, RAID_COMPANION_AMMO, RAID_COMPANION_HEALTH, RAID_WHEELBOT_HEALTH, SURFACE_LOCATIONS, TIMEOUT_HEALTH_LOSS, raidDuration, loadoutSupportNames, loadoutWeaponNames, surfaceLocation, type AutoExploreReport, type RaidLoadout, type SurfaceLocationId } from '../game/extraction'
 import type { ExpeditionItem, GameState } from '../game/types'
 
-const props = defineProps<{ game: GameState; location: SurfaceLocationId; report: AutoExploreReport | null }>()
+const props = defineProps<{ game: GameState; location: SurfaceLocationId; report: AutoExploreReport | null; mobile: boolean; suspended: boolean }>()
 const emit = defineEmits<{
   updateLocation: [id: SurfaceLocationId]
   close: []
@@ -21,6 +22,7 @@ const emit = defineEmits<{
 }>()
 const extraActions = ref(0)
 const stage = ref<'choose' | 'prepare'>('choose')
+const layoutEditing = ref(false)
 const weapon = ref<RaidLoadout['weapon']>('melee')
 const axe = ref(false)
 const drone = ref(false)
@@ -126,8 +128,21 @@ function ammoLabel(id?: AmmoId) { return id ? AMMO_DEFS[id].name : '弹夹' }
     </template>
 
     <template v-else>
-      <span class="eyebrow">LOADOUT / {{ selected.name }}</span>
-      <h2 id="modal-title">出发前，检查每一件装备。</h2>
+      <header class="prep-heading">
+        <div>
+          <span class="eyebrow">LOADOUT / {{ selected.name }}</span>
+          <h2 id="modal-title">出发前，检查每一件装备。</h2>
+        </div>
+        <button v-if="mobile" type="button" class="secondary-button" aria-haspopup="dialog" @click="layoutEditing = true">
+          <GameIcon name="move" :size="17" />自定义键位
+        </button>
+      </header>
+      <RaidLayoutEditor
+        v-if="mobile && layoutEditing"
+        :weapon="weapon" :axe="axe" :ammo="totalRounds" :first-aid="firstAid"
+        :revive="!!companion && defibrillator" :suspended="suspended"
+        @close="layoutEditing = false"
+      />
       <ul class="prep-rule" role="list" aria-label="出发信息">
         <li class="prep-rule-stat">
           <span class="prep-rule-label"><GameIcon name="clock" :size="15" />探索时限</span>

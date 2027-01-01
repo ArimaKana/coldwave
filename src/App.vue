@@ -1304,7 +1304,7 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else-if="dialog === 'expedition'">
-        <ExpeditionLobby :game="game" :location="searchLocationId" :report="searchReport" @update-location="searchLocationId = $event" @close="dialog = null" @auto="searchLocationId = $event; searchOutside()" @manual="startManualExpedition" @restart-plant="act(restartPowerPlant(game))" @buy="act(buyEquipment(game, $event))" />
+        <ExpeditionLobby :game="game" :location="searchLocationId" :report="searchReport" :mobile="mobile" :suspended="portraitBlocked" @update-location="searchLocationId = $event" @close="dialog = null" @auto="searchLocationId = $event; searchOutside()" @manual="startManualExpedition" @restart-plant="act(restartPowerPlant(game))" @buy="act(buyEquipment(game, $event))" />
       </template>
 
       <template v-else-if="dialog === 'raidReport' && completedRaid && raidSettlement">

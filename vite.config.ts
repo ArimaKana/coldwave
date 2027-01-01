@@ -33,6 +33,8 @@ export default defineConfig({
   plugins: [vue(), preloadScene()],
   test: { exclude: [...configDefaults.exclude, 'artifacts/**'] },
   build: {
+    // Keep minified media queries readable by WebViews without range syntax.
+    target: ['chrome87', 'edge88', 'firefox78', 'safari14'],
     license: { fileName: 'THIRD-PARTY-LICENSES.md' },
     // Keep the WebGL engine independent of the game UI and procedural models.
     chunkSizeWarningLimit: 1000,

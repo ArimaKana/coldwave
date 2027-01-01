@@ -53,4 +53,11 @@ describe('scene loading scheduler', () => {
     await pending
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it('honors cancellation on WebViews without throwIfAborted or reason', async () => {
+    const signal = { aborted: true } as AbortSignal
+    function* build() { yield }
+    await expect(buildInSlices(build(), signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(() => afterPaint(signal)).toThrow(expect.objectContaining({ name: 'AbortError' }))
+  })
 })

@@ -7,35 +7,41 @@ import { buildStates } from '../trailer/states.mjs'
 import { startServer } from '../trailer/vite.mjs'
 
 const output = path.resolve('artifacts/galacean-smoke')
-const raidOnly = process.argv.includes('--raid')
+const scope = process.argv.includes('--raid') ? 'raid' : process.argv.includes('--shelter') ? 'shelter' : 'all'
 await fs.mkdir(output, { recursive: true })
 const fixtures = await startServer()
 let server, browser
 try {
-  const states = await buildStates(fixtures.load)
-  const raidSave = { ...states.day1, day: 8, seed: 7, equipment: { ...states.day1.equipment, shotgun: 1, ammo: 5 } }
+  const { createGame } = await fixtures.load('/src/game/engine.ts')
+  const { announcementsByVersion } = await fixtures.load('/src/game/announcements.ts')
+  const readAnnouncementVersions = Object.keys(announcementsByVersion)
+  const day1 = { ...createGame(), started: true, readAnnouncementVersions }
+  const { residents } = await buildStates(fixtures.load)
+  const raidSave = { ...day1, day: 8, seed: 7, equipment: { ...day1.equipment, shotgun: 1, shotgunAmmo: 1 } }
   const { BUILDINGS, FLOOR_HEATING } = await fixtures.load('/src/game/catalog.ts')
   const models = new Set([...BUILDINGS.map(b => b.id), 'insulation', FLOOR_HEATING.id])
   server = await preview({ preview: { host: '127.0.0.1', port: 0 }, logLevel: 'error' })
   const url = 'http://127.0.0.1:' + server.httpServer.address().port
   browser = await chromium.launch({ channel: 'chrome', headless: true })
   for (const [name, save, quality] of [
-    ['day1', states.day1, 'high'],
-    ['winter-cabin', { ...states.day1, day: 8 }, 'low'],
-    ['cold-stove', { ...states.day1, day: 8, heating: 'off' }, 'low'],
-    ['blizzard', { ...states.late43, day: 45 }, 'low'],
-    ['phone', states.day1, 'low'],
-    ['unavailable', states.day1, 'low'],
+    ['webview', day1, 'low'],
+    ['day1', day1, 'high'],
+    ['winter-cabin', { ...day1, day: 8 }, 'low'],
+    ['cold-stove', { ...day1, day: 8, heating: 'off' }, 'low'],
+    ['blizzard', { ...residents, readAnnouncementVersions, day: 45 }, 'low'],
+    ['phone', day1, 'low'],
+    ['unavailable', day1, 'low'],
     ['raid-desktop', raidSave, 'high'],
     ['raid-phone', raidSave, 'low'],
   ]) {
     const raid = name.startsWith('raid-')
-    if (raidOnly && !raid) continue
-    const phone = name === 'phone' || name === 'raid-phone'
+    if (scope !== 'all' && scope !== (raid ? 'raid' : 'shelter')) continue
+    const webview = name === 'webview'
+    const phone = webview || name === 'phone' || name === 'raid-phone'
     const winterCabin = name === 'winter-cabin' || name === 'cold-stove'
     const stoveLit = winterCabin ? save.heating !== 'off' : undefined
     const context = await browser.newContext(phone
-      ? { ...devices['Pixel 7'], viewport: { width: 430, height: 932 } }
+      ? { ...devices['Pixel 7'], viewport: { width: 851, height: 393 }, deviceScaleFactor: 2.75 }
       : { viewport: { width: 860, height: 640 } })
     const page = await context.newPage()
     page.setDefaultTimeout(60000)
@@ -45,6 +51,7 @@ try {
       if (message.type() === 'error' && !message.text().includes('Failed to load resource')) errors.push(message.text().slice(0, 2000))
     })
     try {
+      if (webview || name === 'unavailable' || name === 'raid-phone') await simulateOlderWebView(page)
       await page.addInitScript(installProbe, { save, quality, blocked: name === 'unavailable' })
       await page.goto(url)
       if (name === 'unavailable') {
@@ -53,8 +60,10 @@ try {
         await page.evaluate(() => { window.graphics.blocked = false })
         await page.getByRole('button', { name: '重试加载' }).click()
       }
-      await page.locator('.scene-canvas canvas').waitFor()
-      await page.locator('.scene-state').waitFor({ state: 'hidden' })
+      await page.locator('.scene-canvas canvas, .scene-error').first().waitFor({ state: 'attached' })
+      await page.locator('.scene-state:not(.scene-error)').waitFor({ state: 'detached' })
+      assert.deepEqual(await page.locator('.scene-error').allTextContents(), [])
+      if (phone) await checkViewport(page)
       if (raid) {
         await checkRaidFirstShot(page, phone)
         assert.deepEqual(await page.evaluate(() => window.graphics.shaderErrors), [])
@@ -71,13 +80,14 @@ try {
           'Expected a distinct table shadow on the rug: ' + JSON.stringify([initial.tableShadow, unshadowed.tableShadow]))
         await setQuality(page, '高画质')
         await checkMapAndFurniture(page)
-        await checkCommunity(page)
+        await checkCommunity(page, false)
         await checkCatalog(page, models)
       } else if (phone) {
         await checkTouchAndResume(page)
       } else if (winterCabin || name === 'blizzard') {
         await setQuality(page, '高画质')
         await checkFrame(page, { stoveLit })
+        if (stoveLit) await checkCommunity(page, true)
         await page.getByRole('button', { name: '幸存者', exact: true }).click()
         const portraits = page.locator('.person-avatar img')
         const people = save.survivors.length + 1
@@ -130,6 +140,35 @@ try {
   await browser?.close()
   await server?.close()
   await fixtures.server.close()
+}
+
+async function simulateOlderWebView(page) {
+  // A 2340 × 1080 Toy phone can show the fixed HUD while the entire scene is
+  // clipped to zero height. Unsupported viewport units must fail at CSS parse time.
+  await page.route('**/*.css', async route => {
+    const response = await route.fetch()
+    const css = (await response.text()).replaceAll('dvh', 'unsupported').replace(/\((width|height)[<>]=/g, '(unsupported:')
+    await route.fulfill({ response, body: css })
+  })
+  await page.addInitScript(() => {
+    window.toy = { getContainerState: async () => ({ deviceType: 'phone', safeArea: { top: 54, left: 36, right: 0, bottom: 0 } }) }
+    delete window.structuredClone
+    delete Object.hasOwn
+    delete AbortSignal.prototype.throwIfAborted
+    delete Array.prototype.at
+    delete Array.prototype.toReversed
+    delete Array.prototype.toSorted
+  })
+}
+
+async function checkViewport(page) {
+  const viewport = page.viewportSize()
+  for (const selector of ['.scene-canvas', '.scene-canvas canvas']) {
+    assert.deepEqual(await page.locator(selector).boundingBox(), { x: 0, y: 0, ...viewport }, selector)
+  }
+  const dock = await page.locator('.game-dock').boundingBox()
+  assert.ok(dock.y > 0 && dock.y + dock.height <= viewport.height, 'The navigation bar must be on screen')
+  assert.equal(await page.locator('.day-mark').isVisible(), false, 'The compact landscape styles must apply')
 }
 
 function installProbe({ save, quality, blocked }) {
@@ -197,7 +236,7 @@ async function checkRaidFirstShot(page, phone) {
     const { x, y, width, height } = await canvas.boundingBox()
     await page.mouse.click(x + width * .45, y + height * .45)
   }
-  await page.locator('.raid-weapon strong').filter({ hasText: /^04$/ }).waitFor()
+  await page.locator('.raid-weapon strong').filter({ hasText: /^05\/00$/ }).waitFor()
   const work = await page.evaluate(() => window.graphics.raidWork)
   assert.deepEqual(work, { linkProgram: 0, bufferData: 0, texSubImage2D: 0 })
 }
@@ -300,18 +339,15 @@ async function checkMapAndFurniture(page) {
   await page.keyboard.press('Escape')
 }
 
-async function checkCommunity(page) {
+async function checkCommunity(page, winter) {
   const day = await page.evaluate(() => JSON.parse(localStorage.getItem('coldwave-save-v1')).day)
-  await page.getByRole('button', { name: '地面社区', exact: true }).click()
-  await page.getByRole('button', { name: '寒潮后', exact: true }).waitFor()
-  await checkFrame(page)
-  await page.screenshot({ path: path.join(output, 'community-before.png') })
-  await page.getByRole('button', { name: '寒潮后', exact: true }).click()
-  await page.waitForFunction(() => document.querySelector('.community-era-switch button:last-child')?.getAttribute('aria-pressed') === 'true')
-  await checkFrame(page, { minColored: 100, minColors: 50 })
-  await page.screenshot({ path: path.join(output, 'community-after.png') })
+  const layers = page.locator('.scene-layer-switch')
+  await layers.getByRole('button', { name: '地面', exact: true }).click()
+  await page.locator(winter ? '.surface-explore-hint' : '.surface-job-board').waitFor()
+  await checkFrame(page, winter ? { minColored: 100, minColors: 50 } : {})
+  await page.screenshot({ path: path.join(output, winter ? 'community-after.png' : 'community-before.png') })
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('coldwave-save-v1')).day), day)
-  await page.locator('.scene-layer-switch').getByRole('button', { name: '地下室', exact: true }).click()
+  await layers.getByRole('button', { name: '地下1层' }).click()
   await page.locator('.map-markers img').first().waitFor()
 }
 
@@ -319,10 +355,10 @@ async function checkTouchAndResume(page) {
   const client = await page.context().newCDPSession(page)
   const canvas = page.locator('.scene-canvas canvas')
   const { x, y, width, height } = await canvas.boundingBox()
-  const center = { x: width / 2, y: height * .486 }
+  const center = { x: width * .26, y: height * .446 }
   await canvas.tap({ position: center })
   await page.locator('.furniture-shortcuts').getByRole('button', { name: '移动' }).tap()
-  await canvas.tap({ position: { x: center.x, y: height * .505 } })
+  await canvas.tap({ position: { x: center.x, y: height * .465 } })
   const actions = page.locator('.placement-commands')
   await actions.getByRole('button', { name: '旋转' }).tap()
   await actions.getByRole('button', { name: '取消' }).tap()
@@ -338,6 +374,12 @@ async function checkTouchAndResume(page) {
   await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
   await page.waitForFunction(old => document.querySelector('.map-markers img').style.transform !== old, original)
   await page.getByRole('button', { name: '聚焦地下主室' }).tap()
+  await page.setViewportSize({ width: height, height: width })
+  await page.locator('.landscape-gate').waitFor()
+  await page.setViewportSize({ width, height })
+  await page.locator('.landscape-gate').waitFor({ state: 'hidden' })
+  await page.waitForFunction(() => document.querySelector('.scene-canvas canvas').clientHeight === innerHeight)
+  await checkViewport(page)
   await client.send('Page.setWebLifecycleState', { state: 'frozen' })
   await client.send('Page.setWebLifecycleState', { state: 'active' })
   await checkFrame(page)

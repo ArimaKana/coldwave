@@ -20,6 +20,7 @@
     "@galacean/engine-math": "1.6.14",
     "@galacean/engine-rhi-webgl": "1.6.14",
     "@lucide/vue": "1.72.0",
+    "core-js": "3.52.0",
     "primitive-geometry": "3.1.0",
     "vue": "3.5.45"
   },

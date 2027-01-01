@@ -33,7 +33,7 @@ import { TiltShift } from './tiltShift'
 import { createBlizzard } from './blizzard'
 import { createLightPools } from './lightPools'
 import { createFurnitureHighlight } from './furnitureHighlight'
-import { afterPaint, buildInSlices, finishBuild } from './loading'
+import { afterPaint, buildInSlices, finishBuild, throwIfAborted } from './loading'
 import type { ScreenRect } from '../ui/furnitureActions'
 import type { SurfaceLocationId, SurfaceRegionAction, SurfaceRegionMarker } from '../game/extraction'
 import { SURFACE_Y } from './community'
@@ -88,7 +88,7 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
     for (const release of cleanup.reverse()) release()
   }
   try {
-    signal?.throwIfAborted()
+    throwIfAborted(signal)
     const phoneDevice = isPhoneDevice()
     let quality = initialQuality
     let qualitySettings = GRAPHICS_PRESETS[quality]
@@ -128,7 +128,7 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
     callbacks.progress?.('正在准备 WebGL 2 画面…')
     const renderer = await createViewport()
     cleanup.push(() => renderer.dispose())
-    signal?.throwIfAborted()
+    throwIfAborted(signal)
     const scene = renderer.root
     const canvas = renderer.canvas
     const overlayScene = new Model.Group()
@@ -906,10 +906,10 @@ export async function createShelter(container: HTMLElement, state: GameState, ca
     await afterPaint(signal)
     // Device detection overlaps scene construction. Set the size before the first shadow target is allocated.
     const phone = await phoneDevice
-    signal?.throwIfAborted()
+    throwIfAborted(signal)
     renderer.scene.shadowResolution = phone ? ShadowResolution.Medium : ShadowResolution.High
     await buildInSlices(renderer.prepare(), signal)
-    signal?.throwIfAborted()
+    throwIfAborted(signal)
     renderer.render(camera, time)
     await afterPaint(signal)
     renderer.render(camera, time)

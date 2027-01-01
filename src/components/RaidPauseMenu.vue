@@ -97,7 +97,7 @@ watch(page, (current, previous) => {
   --edge-y: max(12px, env(safe-area-inset-top), env(safe-area-inset-bottom));
   width: 390px;
   max-width: calc(100% - 2 * var(--edge-x));
-  max-height: calc(100dvh - 2 * var(--edge-y));
+  max-height: calc(var(--viewport-height) - 2 * var(--edge-y));
   margin: auto;
   padding: 0;
   border: 1px solid #476074;

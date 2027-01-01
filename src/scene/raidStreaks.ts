@@ -94,7 +94,7 @@ export function createRaidStreaks(root: Model.Group, map = streakTexture()) {
     arc([[bend, 3.86], [1.04, 3.63], [1.21, 2.82], [1.79, 2.36]], true)
   }
 
-  function update(dt: number, reducedMotion: boolean) {
+  function update(dt: number, reducedMotion: boolean, warmingUp = false) {
     const m = mesh.matrices, rgb = mesh.colors!
     let n = 0
     for (const s of pool) {
@@ -142,7 +142,9 @@ export function createRaidStreaks(root: Model.Group, map = streakTexture()) {
       n++
     }
     mesh.count = n
-    mesh.visible = n > 0
+    // Submit the empty mesh during the loading frame so Galacean links the
+    // instanced trail shader before the first shot. No trail vertices are drawn.
+    mesh.visible = warmingUp || n > 0
     mesh.version++
   }
   return { line, trace, spray, lightning, update, dispose() { root.remove(mesh); mat.dispose(); map.dispose() } }

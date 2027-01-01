@@ -13,6 +13,7 @@ const fixtures = await startServer()
 let server, browser
 try {
   const { createGame } = await fixtures.load('/src/game/engine.ts')
+  const { FOG_GRID_SIZE } = await fixtures.load('/src/game/raidFog.ts')
   const { announcementsByVersion } = await fixtures.load('/src/game/announcements.ts')
   const readAnnouncementVersions = Object.keys(announcementsByVersion)
   const day1 = { ...createGame(), started: true, readAnnouncementVersions }
@@ -65,7 +66,7 @@ try {
       assert.deepEqual(await page.locator('.scene-error').allTextContents(), [])
       if (phone) await checkViewport(page)
       if (raid) {
-        await checkRaidFirstShot(page, phone)
+        await checkRaidFirstShot(page, phone, FOG_GRID_SIZE)
         assert.deepEqual(await page.evaluate(() => window.graphics.shaderErrors), [])
         assert.deepEqual(errors, [])
         console.log(name, 'First shot rendered without shader links or asset uploads')
@@ -208,7 +209,7 @@ async function setQuality(page, name) {
   await close.waitFor({ state: 'hidden' })
 }
 
-async function checkRaidFirstShot(page, phone) {
+async function checkRaidFirstShot(page, phone, fogSize) {
   await page.getByRole('button', { name: '查看今日行动' }).click()
   await page.getByRole('button', { name: /^地面探索/ }).click()
   await page.getByTestId('manual-mode').click()
@@ -218,17 +219,20 @@ async function checkRaidFirstShot(page, phone) {
   await canvas.waitFor()
   await page.locator('.raid-scene-loading').waitFor({ state: 'detached' })
 
-  await canvas.evaluate(canvas => {
+  await canvas.evaluate((canvas, fogSize) => {
     const gl = window.graphics.contexts.get(canvas)
-    const work = window.graphics.raidWork = { linkProgram: 0, bufferData: 0, texSubImage2D: 0 }
+    const work = window.graphics.raidWork = { linkProgram: 0, bufferData: 0, createTexture: 0, texSubImage2D: 0 }
     for (const operation of Object.keys(work)) {
       const original = gl[operation]
       gl[operation] = function (...args) {
-        work[operation]++
+        // Aiming updates the existing visibility grid. Still count all new
+        // texture allocations and uploads of other assets.
+        const fogUpdate = operation === 'texSubImage2D' && args[4] === fogSize && args[5] === fogSize && args[8] instanceof Uint8Array
+        if (!fogUpdate) work[operation]++
         return original.apply(this, args)
       }
     }
-  })
+  }, fogSize)
   await page.getByRole('button', { name: '开始探索', exact: true }).click()
   if (phone) {
     await page.getByTestId('fire-button').tap()
@@ -238,7 +242,7 @@ async function checkRaidFirstShot(page, phone) {
   }
   await page.locator('.raid-weapon strong').filter({ hasText: /^05\/00$/ }).waitFor()
   const work = await page.evaluate(() => window.graphics.raidWork)
-  assert.deepEqual(work, { linkProgram: 0, bufferData: 0, texSubImage2D: 0 })
+  assert.deepEqual(work, { linkProgram: 0, bufferData: 0, createTexture: 0, texSubImage2D: 0 })
 }
 
 async function checkFrame(page, { stoveLit, tableShadow = false, minColored = 500, minColors = 100 } = {}) {

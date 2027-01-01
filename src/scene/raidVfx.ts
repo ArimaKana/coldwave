@@ -1330,7 +1330,7 @@ export function createRaidVfx(effectsRoot: Model.Group, palette: RaidPalette, re
     // Sample the posed muzzle after aging the previous frame. The jet and its
     // instanced trails must appear together even when a frame takes 100ms.
     if (playerShot) spawnShot(playerShot, 'player', gun)
-    streaks.update(dt, reducedMotion.matches)
+    streaks.update(dt, reducedMotion.matches, combatAssets.visible)
   }
 
   function dispose() {

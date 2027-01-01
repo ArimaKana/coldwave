@@ -10,6 +10,17 @@ function fixture() {
   return { root, trails, mesh }
 }
 
+it('submits the empty trail mesh only during warmup', () => {
+  const { trails, mesh } = fixture()
+  trails.update(0, false, true)
+  expect(mesh.visible).toBe(true)
+  expect(mesh.count).toBe(0)
+  trails.update(.016, false)
+  expect(mesh.visible).toBe(false)
+  expect(mesh.count).toBe(0)
+  trails.dispose()
+})
+
 it('shows the first frame even on a slow tick, then releases the faded bolt', () => {
   const { root, trails, mesh } = fixture()
   trails.lightning(1, 4)

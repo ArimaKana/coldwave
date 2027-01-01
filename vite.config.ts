@@ -1,6 +1,7 @@
 import type { Plugin } from 'vite'
 import { configDefaults, defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
+import { galacean, licenseFile } from './scripts/galacean.ts'
 
 /** Start downloading the always-visible scene alongside the UI entry on slow links. */
 function preloadScene(): Plugin {
@@ -29,21 +30,20 @@ function preloadScene(): Plugin {
   }
 }
 
-export default defineConfig({
-  plugins: [vue(), preloadScene()],
-  test: { exclude: [...configDefaults.exclude, 'artifacts/**'] },
-  build: {
-    // Keep minified media queries readable by WebViews without range syntax.
-    target: ['chrome87', 'edge88', 'firefox78', 'safari14'],
-    license: { fileName: 'THIRD-PARTY-LICENSES.md' },
-    // Keep the WebGL engine independent of the game UI and procedural models.
-    chunkSizeWarningLimit: 1000,
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (id.includes('node_modules/@galacean/')) return 'galacean'
-        },
-      },
+export default defineConfig(({ mode }) => {
+  const engine = galacean(import.meta.dirname, mode)
+  console.log('[Galacean]', engine.source)
+  return {
+    plugins: [vue(), preloadScene(), engine.license],
+    resolve: { alias: engine.alias },
+    test: { exclude: [...configDefaults.exclude, 'artifacts/**'] },
+    build: {
+      // Keep minified media queries readable by WebViews without range syntax.
+      target: ['chrome87', 'edge88', 'firefox78', 'safari14'],
+      license: { fileName: licenseFile },
+      // Keep the WebGL engine independent of the game UI and procedural models.
+      chunkSizeWarningLimit: 1000,
+      rollupOptions: { output: { manualChunks: engine.manualChunks } },
     },
-  },
+  }
 })
